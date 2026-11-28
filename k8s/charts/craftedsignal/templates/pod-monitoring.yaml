@@ -1,0 +1,26 @@
+{{- if .Values.podMonitoring.enabled }}
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "craftedsignal.serverSelectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: {{ .Values.podMonitoring.path }}
+      interval: {{ .Values.podMonitoring.interval }}
+      timeout: {{ .Values.podMonitoring.timeout }}
+      {{- with .Values.podMonitoring.metricRelabeling }}
+      metricRelabeling:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  targetLabels:
+    metadata:
+      - pod
+      - container
+      - node
+{{- end }}

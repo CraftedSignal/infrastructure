@@ -1,0 +1,48 @@
+CraftedSignal has been deployed successfully!
+
+1. Get the application URL by running these commands:
+{{- if eq .Values.service.type "ClusterIP" }}
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "craftedsignal.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath="{.items[0].metadata.name}")
+  export CONTAINER_PORT=$(kubectl get pod --namespace {{ .Release.Namespace }} $POD_NAME -o jsonpath="{.spec.containers[0].ports[0].containerPort}")
+  echo "Visit http://127.0.0.1:8080 to use your application"
+  kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME 8080:$CONTAINER_PORT
+{{- end }}
+
+2. Check the deployment status:
+  kubectl rollout status deployment/{{ include "craftedsignal.fullname" . }} --namespace {{ .Release.Namespace }}
+
+3. View logs:
+  kubectl logs -l app.kubernetes.io/name={{ include "craftedsignal.name" . }},app.kubernetes.io/instance={{ .Release.Name }} --namespace {{ .Release.Namespace }} -f
+
+4. Check metrics endpoint:
+  kubectl port-forward svc/{{ include "craftedsignal.fullname" . }} 9090:9090 --namespace {{ .Release.Namespace }}
+  curl http://localhost:9090/metrics
+
+{{- if .Values.podMonitoring.enabled }}
+
+5. Metrics are being scraped by Google Managed Prometheus via PodMonitoring.
+   View metrics in Cloud Monitoring or Grafana connected to Cloud Monitoring.
+{{- end }}
+
+{{- if .Values.autoscaling.enabled }}
+
+6. Horizontal Pod Autoscaler is enabled:
+   - Min replicas: {{ .Values.autoscaling.minReplicas }}
+   - Max replicas: {{ .Values.autoscaling.maxReplicas }}
+   Check HPA status: kubectl get hpa {{ include "craftedsignal.fullname" . }} --namespace {{ .Release.Namespace }}
+{{- end }}
+
+{{- if .Values.networkPolicy.enabled }}
+
+7. Network policies are enabled:
+   - Default deny-all policy is in place
+   - Ingress allowed from: {{ .Values.networkPolicy.ingressNamespace }}
+   - Monitoring allowed from: {{ .Values.networkPolicy.monitoringNamespace }}
+{{- end }}
+
+{{- if .Values.serviceAccount.gcpServiceAccount }}
+
+8. Workload Identity is configured:
+   - Kubernetes SA: {{ include "craftedsignal.serviceAccountName" . }}
+   - GCP SA: {{ .Values.serviceAccount.gcpServiceAccount }}
+{{- end }}

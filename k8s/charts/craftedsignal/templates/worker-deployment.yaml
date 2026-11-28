@@ -1,0 +1,142 @@
+{{- if .Values.worker.enabled }}
+{{- $workerEnvFrom := .Values.worker.envFrom | default .Values.envFrom }}
+{{- $workerExtraVolumeMounts := .Values.worker.extraVolumeMounts | default .Values.extraVolumeMounts }}
+{{- $workerExtraVolumes := .Values.worker.extraVolumes | default .Values.extraVolumes }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-worker
+  labels:
+    {{- include "craftedsignal.workerLabels" . | nindent 4 }}
+spec:
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit | default 1 }}
+  {{- if not .Values.worker.autoscaling.enabled }}
+  replicas: {{ .Values.worker.replicaCount }}
+  {{- end }}
+  {{- with .Values.worker.minReadySeconds }}
+  minReadySeconds: {{ . }}
+  {{- end }}
+  {{- with .Values.worker.deploymentStrategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "craftedsignal.workerSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        cloud.google.com/neg-readiness-gate: "false"
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "craftedsignal.workerPodLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
+      serviceAccountName: {{ include "craftedsignal.workerServiceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}-worker
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: {{ include "craftedsignal.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- toYaml .Values.worker.args | nindent 12 }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.worker.containerPorts.metrics }}
+              protocol: TCP
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if or $workerEnvFrom.secrets $workerEnvFrom.configMaps }}
+          envFrom:
+            {{- range $workerEnvFrom.secrets }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- range $workerEnvFrom.configMaps }}
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            {{- toYaml .Values.worker.startupProbe | nindent 12 }}
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          {{- if or .Values.tmpVolume.enabled $workerExtraVolumeMounts }}
+          volumeMounts:
+            {{- if .Values.tmpVolume.enabled }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- with $workerExtraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.tmpVolume.enabled $workerExtraVolumes }}
+      volumes:
+        {{- if .Values.tmpVolume.enabled }}
+        - name: tmp
+          emptyDir:
+            {{- if .Values.tmpVolume.sizeLimit }}
+            sizeLimit: {{ .Values.tmpVolume.sizeLimit }}
+            {{- end }}
+        {{- end }}
+        {{- with $workerExtraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Always rendered, even when empty: Helm's three-way merge never removes a
+      # field it did not set, so tolerations added outside Helm would otherwise
+      # persist forever (a stale gke-spot toleration caps grace at 25s).
+      tolerations:
+        {{- toYaml (.Values.tolerations | default list) | nindent 8 }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range .Values.topologySpreadConstraints }}
+        - maxSkew: {{ .maxSkew }}
+          topologyKey: {{ .topologyKey }}
+          whenUnsatisfiable: {{ .whenUnsatisfiable }}
+          {{- if .minDomains }}
+          minDomains: {{ .minDomains }}
+          {{- end }}
+          {{- with .matchLabelKeys }}
+          matchLabelKeys:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          labelSelector:
+            matchLabels:
+              {{- include "craftedsignal.workerSelectorLabels" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}
+{{- end }}

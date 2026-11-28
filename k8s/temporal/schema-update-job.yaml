@@ -1,0 +1,89 @@
+# Temporal schema upgrade — manual one-shot Job.
+#
+# When you bump the temporalio/temporal helm chart to a release with a new
+# schema version, the chart's auto-update Job is disabled in our values
+# (server_iam_user can't CREATE DATABASE), so this manifest takes its
+# place.
+#
+# Usage:
+#   1. kubectl apply -f schema-update-job.yaml
+#   2. kubectl logs -n temporal-system job/temporal-schema-update -f
+#   3. kubectl delete job/temporal-schema-update -n temporal-system
+#
+# The Job connects through the cloudsql-proxy Service using the temporal
+# Workload Identity SA, so no password leaves the cluster.
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-schema-update
+  namespace: temporal-system
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: temporal-schema-update
+    spec:
+      restartPolicy: Never
+      serviceAccountName: cloudsql-proxy
+      # temporal-system enforces PodSecurity "restricted"; without these the
+      # Job controller retries pod creation and floods FailedCreate events.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+      containers:
+        - name: schema-default
+          image: temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: SQL_PLUGIN
+              value: postgres12
+            - name: SQL_HOST
+              value: cloudsql-proxy.temporal-system
+            - name: SQL_PORT
+              value: "5432"
+            - name: SQL_USER
+              value: "craftedsignal-temporal@craftedsignal-prod.iam"
+            - name: SQL_PASSWORD
+              value: "ignored"
+            - name: SQL_DATABASE
+              value: temporal
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eux
+              temporal-sql-tool update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+        - name: schema-visibility
+          image: temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: SQL_PLUGIN
+              value: postgres12
+            - name: SQL_HOST
+              value: cloudsql-proxy.temporal-system
+            - name: SQL_PORT
+              value: "5432"
+            - name: SQL_USER
+              value: "craftedsignal-temporal@craftedsignal-prod.iam"
+            - name: SQL_PASSWORD
+              value: "ignored"
+            - name: SQL_DATABASE
+              value: temporal_visibility
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eux
+              temporal-sql-tool update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned

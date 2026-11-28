@@ -1,0 +1,62 @@
+{
+  "binary_authorization": {
+    "attestor": "projects/craftedsignal-prod/attestors/craftedsignal-prod-build",
+    "key_version": "projects/craftedsignal-prod/locations/europe-west1/keyRings/craftedsignal-prod/cryptoKeys/binauthz-attestor-key/cryptoKeyVersions/2",
+    "note": "projects/craftedsignal-prod/notes/craftedsignal-prod-attestor-note",
+    "occurrences": [
+      {
+        "name": "projects/craftedsignal-prod/occurrences/616539c6-e2d6-4d66-b82e-af181a87c323",
+        "note_name": "projects/craftedsignal-prod/notes/craftedsignal-prod-attestor-note",
+        "resource_uri": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be"
+      }
+    ],
+    "private_evidence_sha256": "606207f8af20c28a2d68d4b7db1efbe53f53f2ae146495d5187276ed49f7a03f"
+  },
+  "build": {
+    "archive_sha256": "ec89f8f4751e9b14c0519b785a496902e0b241f0d644c99223917993bdf43a93",
+    "dockerfile": "utility.Dockerfile",
+    "dockerfile_sha256": "54b1df5fdc9b2dd0e9e17f121aaffb8720099a07abebb95aafd660994f78d336",
+    "platform": "linux/amd64",
+    "recipe": "Remove purelib and ensurepip in builder, then copy flattened root into scratch."
+  },
+  "image": {
+    "config_digest": "sha256:c2b681c55909eaf787f45a80559fa65bdafa8d07b5c8010312cfe6a7dde0bae2",
+    "manifest_digest": "sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be",
+    "manifest_sha256": "628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be",
+    "reference": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be"
+  },
+  "kind": "operator-recovery-utility",
+  "scans": [
+    {
+      "created_at": "2026-11-15T10:55:38.819857+01:00",
+      "fixed_high_critical_findings": 0,
+      "misconfiguration_findings": 0,
+      "report_filename": "stdlib-secret-scan.json",
+      "secret_findings": 0,
+      "sha256": "37a74a2191655b161e1c8a11168c5b837fe7ed718570535106713aceef549d2e",
+      "trivy": {
+        "Version": "0.76.2"
+      }
+    },
+    {
+      "created_at": "2026-11-15T10:55:38.913396+01:00",
+      "fixed_high_critical_findings": 0,
+      "misconfiguration_findings": 0,
+      "report_filename": "stdlib-vulnerability-scan.json",
+      "secret_findings": 0,
+      "sha256": "e963952b53bd7ced3eb94192b783f12532e71148760133e001abf639b9c2a52c",
+      "trivy": {
+        "Version": "0.76.2"
+      }
+    }
+  ],
+  "schema_version": 1,
+  "source": {
+    "image": "docker.io/library/python@sha256:a943ed02f4e22d024d2b4fc5083619497dfb9bc1c64c193861f3bc6d3074f5b1",
+    "index_digest": "sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
+    "index_sha256": "0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
+    "manifest_sha256": "a943ed02f4e22d024d2b4fc5083619497dfb9bc1c64c193861f3bc6d3074f5b1",
+    "platform": "linux/amd64",
+    "source_tag": "docker.io/library/python:3-alpine"
+  }
+}

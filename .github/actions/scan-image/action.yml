@@ -1,0 +1,53 @@
+name: Scan container image
+description: Produce a complete Trivy report and block fixable high-risk findings
+
+inputs:
+  image-ref:
+    description: Local Docker image reference to scan
+    required: true
+  report-name:
+    description: Logical scan identifier; raw reports stay runner-local
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Generate complete vulnerability report
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.image-ref }}
+        version: v0.75.0
+        scanners: vuln,secret
+        format: json
+        output: ${{ runner.temp }}/trivy-report.json
+        exit-code: '0'
+        # Deployment scans are infrequent. Avoid daily ~100 MB cache keys in
+        # GitHub Actions storage and fetch the current database on demand.
+        cache: 'false'
+
+    - name: Enforce vulnerability policy
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.image-ref }}
+        version: v0.75.0
+        scanners: vuln,secret
+        vuln-type: os,library
+        severity: HIGH,CRITICAL
+        ignore-unfixed: 'true'
+        # Keep secret matches out of public Actions logs; exit-code still
+        # enforces the policy while JSON is written only to runner-local temp.
+        format: json
+        output: ${{ runner.temp }}/trivy-policy-report.json
+        exit-code: '1'
+        cache: 'false'
+        # Reuse the binary and database already downloaded by the report step
+        # in this job without persisting either into Actions storage.
+        skip-setup-trivy: 'true'
+
+    - name: Remove raw scan reports
+      if: ${{ always() }}
+      shell: bash
+      env:
+        REPORT_DIRECTORY: ${{ runner.temp }}
+      run: |
+        rm -f -- "$REPORT_DIRECTORY/trivy-report.json" "$REPORT_DIRECTORY/trivy-policy-report.json"

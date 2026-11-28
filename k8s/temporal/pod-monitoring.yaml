@@ -1,0 +1,110 @@
+# gcp-infrastructure/k8s/temporal/pod-monitoring.yaml
+# PodMonitoring resources for Google Managed Prometheus (GMP)
+# These enable GMP to scrape Temporal metrics endpoints
+#
+# Apply after Temporal is deployed:
+#   kubectl apply -f pod-monitoring.yaml -n temporal-system
+
+---
+# Frontend metrics
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: temporal-frontend
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: frontend
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/component: frontend
+  endpoints:
+    - port: 9090
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata:
+      - pod
+      - container
+      - node
+
+---
+# History metrics
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: temporal-history
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: history
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/component: history
+  endpoints:
+    - port: 9090
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata:
+      - pod
+      - container
+      - node
+
+---
+# Matching metrics
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: temporal-matching
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: matching
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/component: matching
+  endpoints:
+    - port: 9090
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata:
+      - pod
+      - container
+      - node
+
+---
+# Worker metrics
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: temporal-worker
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: worker
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/component: worker
+  endpoints:
+    - port: 9090
+      path: /metrics
+      interval: 30s
+      timeout: 10s
+  targetLabels:
+    metadata:
+      - pod
+      - container
+      - node

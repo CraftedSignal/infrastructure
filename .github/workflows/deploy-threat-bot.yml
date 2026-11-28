@@ -1,0 +1,358 @@
+name: Deploy Threat Bot
+
+# Application releases publish automatically; production consumes reviewed pins.
+concurrency:
+  group: production-changes
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Copy a released GHCR image into a pin proposal or deploy the committed pin'
+        required: true
+        type: choice
+        options: [publish, deploy]
+        default: publish
+      version:
+        description: 'Publish only: released stable version (vMAJOR.MINOR.PATCH). Leave empty for deploy.'
+        required: false
+        type: string
+
+permissions: {}
+
+env:
+  AR_REGISTRY: europe-west1-docker.pkg.dev
+  AR_IMAGE: craftedsignal-shared/craftedsignal/threat-bot
+  GKE_REGION: europe-west1
+
+jobs:
+  validate-release:
+    name: Validate and scan the attested GHCR release without cloud credentials
+    if: ${{ github.event.repository.private == true && (vars.THREAT_BOT_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.action == 'publish') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      source-sha: ${{ steps.resolve.outputs.source-sha }}
+      digest: ${{ steps.release.outputs.image_digest }}
+      ghcr-image: ${{ steps.release.outputs.ghcr_image }}
+      checksums-sha256: ${{ steps.bundle.outputs.checksums-sha256 }}
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require a stable released version
+        id: source
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Use a released vMAJOR.MINOR.PATCH version'; exit 1; }
+          echo "ref=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout public release history for ancestry verification only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: CraftedSignal/threat-bot
+          ref: main
+          path: threat-bot
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve and require main ancestry
+        id: resolve
+        env:
+          SOURCE_REF: ${{ steps.source.outputs.ref }}
+        run: |
+          set -euo pipefail
+          source_sha="$(git -C threat-bot rev-parse --verify "refs/tags/${SOURCE_REF}^{commit}")"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          git -C threat-bot merge-base --is-ancestor "$source_sha" origin/main
+          echo "source-sha=$source_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download the published release metadata
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upstream-release"
+          gh release view "$VERSION" --repo CraftedSignal/threat-bot --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/upstream-release/release.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["tagName"] == sys.argv[2] and not r["isDraft"] and not r["isPrerelease"]' "$RUNNER_TEMP/upstream-release/release.json" "$VERSION"
+          gh release download "$VERSION" --repo CraftedSignal/threat-bot --pattern release-record.json --pattern image-digest.txt --dir "$RUNNER_TEMP/upstream-release"
+
+      - name: Verify the release record was attested by the main release workflow
+        env:
+          SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "$RUNNER_TEMP/upstream-release/release-record.json" --repo CraftedSignal/threat-bot --signer-workflow CraftedSignal/threat-bot/.github/workflows/release.yml --source-ref refs/heads/main --source-digest "$SOURCE_SHA" --deny-self-hosted-runners
+
+      - name: Resolve only the attested immutable GHCR identity
+        id: release
+        env:
+          SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/threat-bot-release.py resolve-ghcr --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --version "$VERSION" --source-sha "$SOURCE_SHA"
+          python3 -c 'import json,sys; from pathlib import Path; r=json.loads(Path(sys.argv[1]).read_text()); assert Path(sys.argv[2]).read_text().strip() == r["image"]' "$RUNNER_TEMP/upstream-release/release-record.json" "$RUNNER_TEMP/upstream-release/image-digest.txt"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Verify image provenance and inspect the exact release digest
+        env:
+          GHCR_IMAGE: ${{ steps.release.outputs.ghcr_image }}
+          SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$GHCR_IMAGE" --repo CraftedSignal/threat-bot --signer-workflow CraftedSignal/threat-bot/.github/workflows/release.yml --source-ref refs/heads/main --source-digest "$SOURCE_SHA" --deny-self-hosted-runners
+          docker buildx imagetools inspect --raw "$GHCR_IMAGE" > "$RUNNER_TEMP/upstream-release/manifest.json"
+          observed_digest="sha256:$(sha256sum "$RUNNER_TEMP/upstream-release/manifest.json" | awk '{print $1}')"
+          expected_digest="${GHCR_IMAGE##*@}"
+          test "$observed_digest" = "$expected_digest" || { echo '::error::GHCR manifest differs from the attested release digest'; exit 1; }
+          docker pull --platform linux/amd64 "$GHCR_IMAGE"
+          docker image inspect "$GHCR_IMAGE" > "$RUNNER_TEMP/upstream-release/docker-inspection.json"
+          python3 .github/scripts/threat-bot-release.py normalize-docker-inspection --image "$GHCR_IMAGE" --inspection "$RUNNER_TEMP/upstream-release/docker-inspection.json" --output "$RUNNER_TEMP/upstream-release/inspection.json"
+
+      - name: Smoke-test the released image and production configuration offline
+        env:
+          GHCR_IMAGE: ${{ steps.release.outputs.ghcr_image }}
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'File.write(ARGV[1], YAML.safe_load(File.read(ARGV[0])).fetch("data").fetch("config.yaml"))' k8s/threat-bot/configmap.yaml "$RUNNER_TEMP/threat-bot-prod.yaml"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$GHCR_IMAGE" version
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --env NOTIFIER_DISPATCH_TOKEN=offline-validation-placeholder --mount "type=bind,source=$RUNNER_TEMP/threat-bot-prod.yaml,target=/app/config.yaml,readonly" "$GHCR_IMAGE" -config /app/config.yaml config validate
+          bash k8s/tests/threat-bot-durability.sh
+          bash k8s/tests/threat-bot-boundaries.sh
+          bash k8s/tests/threat-bot-deployer-rbac.sh
+
+      - name: Scan the released image before granting cloud credentials
+        uses: ./.github/actions/scan-image
+        with:
+          image-ref: ${{ steps.release.outputs.ghcr_image }}
+          report-name: trivy-threat-bot-release-${{ github.run_id }}
+
+      - name: Seal validated upstream identity and configuration
+        id: bundle
+        env:
+          SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          checksum="$(python3 .github/scripts/threat-bot-release.py capture-ghcr --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --inspection "$RUNNER_TEMP/upstream-release/inspection.json" --version "$VERSION" --source-sha "$SOURCE_SHA" --infrastructure-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --config k8s/threat-bot/configmap.yaml --bundle "$RUNNER_TEMP/candidate")"
+          echo "checksums-sha256=$checksum" >> "$GITHUB_OUTPUT"
+
+      - name: Transfer immutable validated metadata
+        id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: threat-bot-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 1
+
+  mirror:
+    name: Mirror the released GHCR image to Artifact Registry without rebuilding
+    if: ${{ github.event.repository.private == true && (vars.THREAT_BOT_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.action == 'publish') }}
+    needs: validate-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.publish-image.outputs.image-digest }}
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download exact validated metadata artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.validate-release.outputs.artifact-id }}
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+
+      - name: Verify sealed candidate before cloud authentication
+        env:
+          SOURCE_SHA: ${{ needs.validate-release.outputs.source-sha }}
+          IMAGE_DIGEST: ${{ needs.validate-release.outputs.digest }}
+          CHECKSUMS_SHA256: ${{ needs.validate-release.outputs.checksums-sha256 }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/threat-bot-release.py verify --bundle "$RUNNER_TEMP/candidate" --source-sha "$SOURCE_SHA" --infrastructure-sha "$GITHUB_SHA" --image-id "$IMAGE_DIGEST" --checksums-sha256 "$CHECKSUMS_SHA256"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: sa-ti-publish@craftedsignal-shared.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Login to Artifact Registry with the dedicated publisher identity
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.AR_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+          logout: true
+
+      - name: Scan and mirror the exact released image
+        id: publish-image
+        uses: ./.github/actions/mirror-image
+        with:
+          source-image: ${{ needs.validate-release.outputs.ghcr-image }}
+          target-image: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:${{ inputs.version }}
+          report-name: trivy-threat-bot-mirror-${{ github.run_id }}
+
+      - name: Prepare reviewed pin proposal
+        env:
+          DIGEST: ${{ steps.publish-image.outputs.image-digest }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/threat-bot-release.py propose --candidate "$RUNNER_TEMP/candidate/candidate.json" --config k8s/threat-bot/configmap.yaml --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --digest "$DIGEST" --output-directory "$RUNNER_TEMP/threat-bot-release-proposal"
+          {
+            echo '## Threat Bot released image mirrored'
+            echo "Immutable image: ${AR_REGISTRY}/${AR_IMAGE}@${DIGEST}"
+            echo 'Review the paired manifest and release record patch. After merge, dispatch action=deploy with version empty.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload nonsecret pin proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: threat-bot-release-proposal
+          path: ${{ runner.temp }}/threat-bot-release-proposal/
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    name: Deploy to Production
+    if: ${{ github.event.repository.private == true && (vars.THREAT_BOT_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.action == 'deploy') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate reviewed committed pin
+        id: pin
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -z "$REQUESTED_VERSION" || { echo '::error::Deploy accepts only the committed manifest; leave version empty'; exit 1; }
+          python3 .github/scripts/threat-bot-release.py validate-pin --require-canonical --require-ghcr --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --config k8s/threat-bot/configmap.yaml
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: sa-deploy-prod@craftedsignal-prod.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Login to Artifact Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.AR_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Scan reviewed immutable image
+        uses: ./.github/actions/scan-image
+        with:
+          image-ref: ${{ steps.pin.outputs.digest_image }}
+          report-name: trivy-threat-bot-deploy-${{ github.sha }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          install_components: beta,gke-gcloud-auth-plugin
+
+      - name: Create Binary Authorization attestation
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          ENVIRONMENT_NAME: prod
+          ARTIFACT_URL: ${{ steps.pin.outputs.digest_image }}
+        run: |
+          set -euo pipefail
+          ATTESTOR_NOTE="projects/${PROJECT_ID}/notes/craftedsignal-${ENVIRONMENT_NAME}-attestor-note"
+          KMS_KEY_VERSION="projects/${PROJECT_ID}/locations/${GKE_REGION}/keyRings/craftedsignal-${ENVIRONMENT_NAME}/cryptoKeys/binauthz-attestor-key/cryptoKeyVersions/2"
+
+          EXISTING_ATTESTATION="$(gcloud beta container binauthz attestations list \
+            --project "${PROJECT_ID}" \
+            --artifact-url "${ARTIFACT_URL}" \
+            --filter "noteName=${ATTESTOR_NOTE}" \
+            --format 'value(name)' \
+            --limit 1 \
+            --quiet)"
+          if [[ -n "${EXISTING_ATTESTATION}" ]]; then
+            echo "Attestation already exists: ${EXISTING_ATTESTATION}"
+          else
+            gcloud beta container binauthz attestations sign-and-create \
+              --project "${PROJECT_ID}" \
+              --artifact-url "${ARTIFACT_URL}" \
+              --note "${ATTESTOR_NOTE}" \
+              --keyversion "${KMS_KEY_VERSION}" \
+              --quiet
+          fi
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395
+        with:
+          cluster_name: craftedsignal-prod
+          location: ${{ env.GKE_REGION }}
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          use_dns_based_endpoint: true
+
+      - name: Apply committed manifests
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- k8s/threat-bot/
+          # Namespace and StorageClass are bootstrapped by operators outside CI.
+          kubectl apply -f k8s/threat-bot/configmap.yaml \
+            -f k8s/threat-bot/deployment.yaml \
+            -f k8s/threat-bot/pvc.yaml \
+            -f k8s/threat-bot/serviceaccount.yaml
+
+      # Threat Bot smoke-checks its configured LLMs before /readyz succeeds, so
+      # rollout readiness verifies the models without interactive pod access.
+      - name: Verify Threat Bot readiness
+        run: |
+          kubectl rollout status deployment/ti-bot -n ti-bot --timeout=12m
+          kubectl get pods -n ti-bot -l app.kubernetes.io/name=ti-bot
+
+      - name: Generate Deployment Summary
+        env:
+          DIGEST_IMAGE: ${{ steps.pin.outputs.digest_image }}
+        run: |
+          {
+            echo '## Threat Bot deployment'
+            echo "Committed source: ${GITHUB_SHA}"
+            echo "Immutable image: ${DIGEST_IMAGE}"
+          } >> "$GITHUB_STEP_SUMMARY"

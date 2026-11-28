@@ -1,0 +1,14 @@
+apiVersion: v2
+name: craftedsignal
+description: A Helm chart for CraftedSignal - Detection Engineering Control Plane
+type: application
+version: 0.3.0
+appVersion: "1.0.0"
+keywords:
+  - detection-engineering
+  - security
+  - control-plane
+home: https://github.com/craftedsignal/craftedsignal
+maintainers:
+  - name: CraftedSignal Team
+    email: team@craftedsignal.io

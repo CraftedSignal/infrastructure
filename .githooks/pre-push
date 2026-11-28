@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# CraftedSignal TruffleHog pre-push hook v1
+set -euo pipefail
+
+hook_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+scanner="$hook_dir/craftedsignal-scan-secrets"
+if [ ! -f "$scanner" ]; then
+  scanner="$hook_dir/../scripts/scan-secrets.sh"
+fi
+
+while read -r local_ref local_oid remote_ref remote_oid; do
+  # A deletion publishes no new objects; it must remain possible during cleanup.
+  if [[ "$local_oid" =~ ^0+$ ]]; then
+    continue
+  fi
+  bash "$scanner" "$local_oid" "$remote_oid" </dev/null
+done

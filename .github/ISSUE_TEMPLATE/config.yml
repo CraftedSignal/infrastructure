@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/CraftedSignal/infrastructure/security/advisories/new
+    about: Use private reporting or the fallback address in SECURITY.md. Do not disclose vulnerabilities in a public issue.

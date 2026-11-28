@@ -1,0 +1,452 @@
+# Default values for craftedsignal
+# This is a YAML-formatted file.
+
+# -- Number of old ReplicaSets to retain for rollback
+revisionHistoryLimit: 1
+
+# -- Seconds a new pod must stay Ready before it counts as available (0 = off).
+# Gives the GCLB/GFE fleet time to program a new NEG endpoint before an old pod is removed.
+minReadySeconds: 0
+
+# -- Pod termination grace period (null = Kubernetes default of 30s).
+# Must cover lifecycle.preStop plus the app shutdown timeout (30s, cmd/cli.go).
+terminationGracePeriodSeconds: null
+
+# -- Container lifecycle hooks. Use the native sleep action (image has no shell).
+lifecycle: {}
+
+# -- Number of replicas (ignored if HPA is enabled)
+replicaCount: 2
+
+image:
+  # -- Container image repository (Artifact Registry in shared project)
+  repository: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/app
+  # -- Image pull policy
+  pullPolicy: IfNotPresent
+  # -- Overrides the image tag whose default is the chart appVersion
+  tag: ""
+
+# -- Image pull secrets for private registries
+imagePullSecrets: []
+
+# -- Override the name of the chart
+nameOverride: ""
+
+# -- Override the full name of the chart
+fullnameOverride: ""
+
+serviceAccount:
+  # -- Specifies whether a service account should be created
+  create: true
+  # -- Annotations to add to the service account
+  annotations: {}
+  # -- The name of the service account to use
+  name: ""
+  # -- GCP service account email for Workload Identity
+  gcpServiceAccount: ""
+
+# -- Pod annotations
+podAnnotations: {}
+
+# -- Pod labels
+podLabels: {}
+
+# Pod security context
+podSecurityContext:
+  # -- Run as non-root user
+  runAsNonRoot: true
+  # -- Run as user ID (must match Dockerfile USER)
+  runAsUser: 1000
+  # -- Run as group ID (must match Dockerfile USER)
+  runAsGroup: 1000
+  # -- Filesystem group (must match Dockerfile USER)
+  fsGroup: 1000
+  # -- Seccomp profile type
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container security context
+securityContext:
+  # -- Drop all capabilities
+  capabilities:
+    drop:
+      - ALL
+  # -- Read-only root filesystem
+  readOnlyRootFilesystem: true
+  # -- Run as non-root
+  runAsNonRoot: true
+  # -- Run as user ID (must match Dockerfile USER)
+  runAsUser: 1000
+  # -- Allow privilege escalation
+  allowPrivilegeEscalation: false
+
+service:
+  # -- Service type
+  type: ClusterIP
+  # -- HTTP port
+  port: 80
+  # -- Container target port for HTTP
+  targetPort: 8080
+  # -- Metrics port
+  metricsPort: 9090
+
+# -- Container ports configuration
+containerPorts:
+  http: 8080
+  metrics: 9090
+
+# Resource requests and limits
+resources:
+  limits:
+    # -- CPU limit
+    cpu: 500m
+    # -- Memory limit
+    memory: 512Mi
+  requests:
+    # -- CPU request
+    cpu: 100m
+    # -- Memory request
+    memory: 128Mi
+
+# Liveness probe configuration
+livenessProbe:
+  httpGet:
+    # -- Liveness probe path
+    path: /health/live
+    # -- Liveness probe port
+    port: http
+  # -- Initial delay before starting probes
+  initialDelaySeconds: 10
+  # -- Period between probes
+  periodSeconds: 15
+  # -- Timeout for probe
+  timeoutSeconds: 5
+  # -- Number of failures before marking unhealthy
+  failureThreshold: 3
+  # -- Number of successes to mark healthy
+  successThreshold: 1
+
+# Readiness probe configuration
+readinessProbe:
+  httpGet:
+    # -- Readiness probe path
+    path: /health/ready
+    # -- Readiness probe port
+    port: http
+  # -- Initial delay before starting probes
+  initialDelaySeconds: 5
+  # -- Period between probes
+  periodSeconds: 10
+  # -- Timeout for probe
+  timeoutSeconds: 5
+  # -- Number of failures before marking not ready
+  failureThreshold: 3
+  # -- Number of successes to mark ready
+  successThreshold: 1
+
+# Startup probe configuration (for slow-starting containers)
+startupProbe:
+  httpGet:
+    # -- Startup probe path
+    path: /health/startup
+    # -- Startup probe port
+    port: http
+  # -- Initial delay before starting probes
+  initialDelaySeconds: 5
+  # -- Period between probes
+  periodSeconds: 5
+  # -- Timeout for probe
+  timeoutSeconds: 5
+  # -- Number of failures before killing container
+  failureThreshold: 30
+  # -- Number of successes to mark started
+  successThreshold: 1
+
+# Horizontal Pod Autoscaler configuration
+autoscaling:
+  # -- Enable HPA
+  enabled: true
+  # -- Minimum replicas
+  minReplicas: 1
+  # -- Maximum replicas
+  maxReplicas: 10
+  # -- Target CPU utilization percentage
+  targetCPUUtilizationPercentage: 70
+  # -- Target memory utilization percentage
+  targetMemoryUtilizationPercentage: 80
+  # -- Custom metrics for scaling
+  customMetrics:
+    # -- Enable custom metrics scaling
+    enabled: false
+    # -- Custom metrics configuration
+    metrics: []
+    # Example:
+    # - type: Pods
+    #   pods:
+    #     metric:
+    #       name: craftedsignal_queue_depth
+    #     target:
+    #       type: AverageValue
+    #       averageValue: 100
+
+# Pod Disruption Budget configuration
+podDisruptionBudget:
+  # -- Enable PDB
+  enabled: true
+  # -- Minimum available pods
+  minAvailable: 1
+  # -- Maximum unavailable pods (alternative to minAvailable)
+  # maxUnavailable: 1
+
+# Network Policy configuration
+networkPolicy:
+  # -- Enable network policy
+  enabled: true
+  # -- Ingress controller namespace
+  ingressNamespace: ingress-nginx
+  # -- Ingress controller pod selector labels
+  ingressPodSelector:
+    app.kubernetes.io/name: ingress-nginx
+  # -- Monitoring namespace
+  monitoringNamespace: gmp-system
+  # -- Monitoring pod selector labels (for GMP)
+  monitoringPodSelector:
+    app.kubernetes.io/name: collector
+  # -- Additional allowed namespaces for ingress
+  additionalIngressNamespaces: []
+  # -- Additional egress rules
+  additionalEgressRules: []
+  # -- Actual NodeLocal resolver addresses; kube-dns selector is also allowed.
+  dns:
+    ipBlocks:
+      - 169.254.20.10/32
+  # Cloud SQL egress configuration
+  cloudSql:
+    # -- Enable Cloud SQL egress rule
+    enabled: false
+    # -- Cloud SQL IP addresses or CIDR blocks
+    ipBlocks: []
+    # Example:
+    # - 10.0.0.5/32
+    # -- Cloud SQL port (PostgreSQL default)
+    port: 5432
+  # Temporal egress configuration
+  temporal:
+    # -- Enable Temporal egress rule
+    enabled: false
+    # -- Temporal IP addresses or CIDR blocks
+    ipBlocks: []
+    # Example:
+    # - 10.0.1.0/24
+    # -- Temporal gRPC port
+    port: 7233
+  # SMTP egress configuration (for email relay)
+  smtp:
+    # -- Enable SMTP egress rule
+    enabled: false
+    # -- SMTP port (465 for implicit TLS)
+    port: 465
+
+# Pod Monitoring configuration for Google Managed Prometheus
+podMonitoring:
+  # -- Enable PodMonitoring
+  enabled: true
+  # -- Metrics path
+  path: /metrics
+  # -- Scrape interval
+  interval: 30s
+  # -- Scrape timeout
+  timeout: 10s
+  # -- Prometheus metric relabeling rules applied before ingestion
+  metricRelabeling: []
+
+# -- Override container args (default: use Dockerfile CMD)
+args: []
+
+# Environment variables
+env: []
+# Example:
+# - name: LOG_LEVEL
+#   value: "info"
+
+# Environment variables from secrets
+envFrom:
+  # -- Secret names to load environment variables from
+  secrets: []
+  # Example:
+  # - craftedsignal-secrets
+  # -- ConfigMap names to load environment variables from
+  configMaps: []
+
+# -- Node selector
+nodeSelector: {}
+
+# -- Tolerations (Autopilot adds arm64 + spot tolerations automatically)
+tolerations: []
+
+# -- Affinity rules (prefer Spot nodes on GKE Autopilot)
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: cloud.google.com/gke-spot
+              operator: In
+              values:
+                - "true"
+
+# -- Topology spread constraints for high availability
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels: {}
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels: {}
+
+# Temporary directory volume (required for readOnlyRootFilesystem)
+tmpVolume:
+  # -- Enable /tmp volume mount
+  enabled: true
+  # -- Size limit for /tmp (empty for no limit)
+  sizeLimit: 128Mi
+
+# -- Extra volumes to add to the pod
+extraVolumes: []
+
+# -- Extra volume mounts to add to the container
+extraVolumeMounts: []
+
+# -- Extra containers to add to the pod (sidecars)
+extraContainers: []
+
+# -- Init containers to run before the main container
+initContainers: []
+
+# Database migration Job (Helm pre-install/pre-upgrade hook).
+# Runs `-mode migrate` before pods roll out so slow migrations are not killed by
+# pod startup probes. Uses the server's image, service account, secrets and
+# config volume. Requires worker.enabled. Migrations must stay backward
+# compatible: old pods keep serving while the Job runs.
+migrations:
+  # -- Override migration secret sources; null inherits chart-wide envFrom
+  envFrom: null
+  job:
+    # -- Run migrations in a pre-install/pre-upgrade Helm hook Job
+    enabled: false
+    # -- Job retries (Spot preemption); the second attempt re-checks under the advisory lock
+    backoffLimit: 1
+    # -- Hard cap on Job runtime in seconds. Helm waits for hooks, so the
+    # release timeout must exceed this.
+    activeDeadlineSeconds: 1800
+    # -- Container args
+    args: ["-config", "/app/config.yml", "-mode", "migrate"]
+    resources:
+      limits:
+        cpu: 500m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      requests:
+        cpu: 50m
+        memory: 192Mi
+        ephemeral-storage: 256Mi
+
+# Worker Deployment configuration (separate Temporal worker process)
+worker:
+  # -- Enable separate worker Deployment
+  enabled: false
+  # -- Override worker secret sources; null inherits chart-wide envFrom
+  envFrom: null
+  # -- Worker-specific Kubernetes/GCP identity. When create is false and no
+  # name is supplied, the worker keeps using the main application account for
+  # backward compatibility.
+  serviceAccount:
+    create: false
+    annotations: {}
+    name: ""
+    gcpServiceAccount: ""
+  # -- Worker-only volumes and mounts. Empty lists inherit the main pod's
+  # extraVolumes/extraVolumeMounts for backward compatibility.
+  extraVolumes: []
+  extraVolumeMounts: []
+  # -- Number of worker replicas (ignored if worker HPA is enabled)
+  replicaCount: 1
+  # -- Worker deployment strategy
+  deploymentStrategy: {}
+  # -- Container args for worker mode
+  args: ["-mode", "worker"]
+  # -- Worker resource requests and limits
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  # -- Worker termination grace period (null = Kubernetes default of 30s).
+  # Must exceed the worker's 30s shutdown context, or the kubelet kills it mid-drain.
+  terminationGracePeriodSeconds: null
+  # -- Seconds a new worker pod must stay Ready before it counts as available (0 = off).
+  # Lets metrics-server collect samples of the new pod before the old one is removed.
+  minReadySeconds: 0
+  # -- Worker startup probe (tcp on the metrics port, same port as readiness)
+  startupProbe:
+    tcpSocket:
+      port: metrics
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+  # -- Worker container ports
+  containerPorts:
+    metrics: 9090
+  # Worker autoscaling
+  autoscaling:
+    # -- Enable worker HPA
+    enabled: false
+    # -- Minimum worker replicas
+    minReplicas: 1
+    # -- Maximum worker replicas
+    maxReplicas: 5
+    # -- Target CPU utilization percentage
+    targetCPUUtilizationPercentage: 70
+    # -- Target memory utilization percentage
+    targetMemoryUtilizationPercentage: 80
+    # -- Seconds CPU or memory must stay above target before scaling up
+    scaleUpStabilizationWindowSeconds: 0
+    # -- Custom metrics for worker scaling
+    customMetrics:
+      # -- Enable custom metrics scaling
+      enabled: false
+      # -- Custom metrics configuration (Prometheus gauges via GMP)
+      metrics: []
+      # Example (available after enabling Temporal SDK Prometheus metrics):
+      # - type: Pods
+      #   pods:
+      #     metric:
+      #       name: prometheus.googleapis.com|temporal_worker_task_slots_available|gauge
+      #     target:
+      #       type: AverageValue
+      #       averageValue: "5"
+  # Worker Pod Monitoring for GMP
+  podMonitoring:
+    # -- Enable PodMonitoring for worker pods
+    enabled: true
+    # -- Scrape interval
+    interval: 30s
+    # -- Scrape timeout
+    timeout: 10s
+    # -- Prometheus metric relabeling rules applied before ingestion
+    metricRelabeling: []
+
+  # Worker Pod Disruption Budget configuration
+  podDisruptionBudget:
+    # -- Enable worker PDB
+    enabled: true
+    # -- Minimum available worker pods
+    minAvailable: 1

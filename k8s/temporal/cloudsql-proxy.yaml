@@ -1,0 +1,165 @@
+# Cloud SQL Auth Proxy fronting the Temporal database.
+#
+# Temporal connects to cloudsql-proxy.temporal-system:5432. The proxy mints
+# IAM database auth tokens via Workload Identity, then opens the private Cloud
+# SQL connection to the Postgres instance.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloudsql-proxy
+  namespace: temporal-system
+  annotations:
+    iam.gke.io/gcp-service-account: craftedsignal-temporal@craftedsignal-prod.iam.gserviceaccount.com
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudsql-proxy
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: cloudsql-proxy
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudsql-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloudsql-proxy
+        app.kubernetes.io/component: cloudsql-proxy
+    spec:
+      serviceAccountName: cloudsql-proxy
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+      # Explicit, so kubectl apply owns the list and drops the stale amd64 +
+      # gke-spot tolerations left from the old Spot affinity.
+      tolerations:
+        - key: cloud.google.com/compute-class
+          operator: Equal
+          value: craftedsignal-confidential-sev-ondemand
+          effect: NoSchedule
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudsql-proxy
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudsql-proxy
+      containers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.1@sha256:c01857183fd88d7f4366500f8f89e79206d5dba596d1b4eada8974082c162000
+          args:
+            - --auto-iam-authn
+            - --private-ip
+            - --port=5432
+            - --address=0.0.0.0
+            - --health-check
+            # The optional exporter requires extra Cloud Monitoring privileges.
+            - --enable-builtin-metrics=false
+            - --http-port=9090
+            - --http-address=0.0.0.0
+            - --max-sigterm-delay=15s
+            - craftedsignal-prod:europe-west1:craftedsignal-prod
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+            - name: health
+              containerPort: 9090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: health
+            failureThreshold: 30
+            periodSeconds: 10
+          # Keep serving while the Service drops this endpoint, then let the proxy
+          # drain open connections for up to 15s. Native sleep action: the
+          # distroless image has no shell. 8s + 15s fits the 25s grace period.
+          # (Autopilot caps grace at 25s only for pods with a gke-spot
+          # toleration; this pod has none, but 25s is enough.)
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 8
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+              # Avoid Autopilot's 1 GiB default; observed peak was 12 MiB.
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudsql-proxy
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: cloudsql-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: cloudsql-proxy
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloudsql-proxy
+  namespace: temporal-system
+  labels:
+    app.kubernetes.io/name: cloudsql-proxy
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudsql-proxy
