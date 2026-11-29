@@ -261,6 +261,23 @@ locals {
       source     = "*"
       operations = { "artifactregistry.googleapis.com" = ["*"] }
     }
+    "github-wif-downloads" = {
+      identities = [local.downloads_release_principal_set]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = { "iamcredentials.googleapis.com" = ["*"] }
+    }
+    "downloads-release" = {
+      identities = ["serviceAccount:sa-downloads-release@${var.project_id}.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = {
+        "artifactregistry.googleapis.com" = [
+          "artifactregistry.googleapis.com/DockerRead",
+          "artifactregistry.googleapis.com/DockerWrite",
+        ]
+      }
+    }
     "error-reporting-publish" = {
       identities = ["serviceAccount:error-reporting-prod@${var.prod_project_id}.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]

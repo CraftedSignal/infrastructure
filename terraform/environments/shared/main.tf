@@ -135,7 +135,7 @@ resource "google_artifact_registry_repository_iam_member" "error_reporting_prod_
 locals {
   # Cloud Run checks both its service agent and the deployment principal when
   # a service references an image in another project. Keep the deployer's
-  # access on only the two repositories used by prod Cloud Run services.
+  # access on only the three repositories used by prod Cloud Run services.
   prod_terraform_service_account = "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"
   artifact_registry_reader_bindings = merge(
     {
@@ -151,6 +151,10 @@ locals {
       }
       "prod-terraform-error-reporting" = {
         repository      = google_artifact_registry_repository.error_reporting.name
+        service_account = local.prod_terraform_service_account
+      }
+      "prod-terraform-downloads" = {
+        repository      = google_artifact_registry_repository.downloads.name
         service_account = local.prod_terraform_service_account
       }
     },
@@ -199,6 +203,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
         var.github_repo,
         var.error_reporting_github_repo,
         var.platform_github_repo,
+        var.downloads_github_repo,
       ])
       error_message = "Every admitted repository must have an immutable ID; the trust map cannot admit additional repositories."
     }

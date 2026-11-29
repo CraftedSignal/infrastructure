@@ -74,6 +74,7 @@ run "production_perimeter_is_enforced_by_default" {
       "app-image-deploy", "gke-node-image-pull", "github-wif-platform", "github-wif-infrastructure", "cloudsql-backup-checker", "github-wif-cloudsql-backup-check",
       "runtime-security-inventory", "runtime-security-report-archive", "runtime-security-status", "github-wif-runtime-security", "github-wif-error-reporting",
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
+      "github-wif-downloads", "downloads-release",
       "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
@@ -94,6 +95,29 @@ run "production_perimeter_is_enforced_by_default" {
       if policy.title == "runtime-security-inventory"
     ])
     error_message = "The read-only scanner gets only its inventory/image paths; its IAM and RBAC remain separate."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["principalSet://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/attribute.repository/CraftedSignal/downloads"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["iamcredentials.googleapis.com"])
+      if policy.title == "github-wif-downloads"
+    ])
+    error_message = "Only tokens mapped to the downloads repository may exchange for its release identity, and only in the shared project."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-downloads-release@craftedsignal-shared.iam.gserviceaccount.com"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["artifactregistry.googleapis.com"]) &&
+      toset(flatten([
+        for operation in policy.ingress_to[0].operations : [for selector in operation.method_selectors : selector.method]
+      ])) == toset(["artifactregistry.googleapis.com/DockerRead", "artifactregistry.googleapis.com/DockerWrite"])
+      if policy.title == "downloads-release"
+    ])
+    error_message = "The downloads release identity gets only image read/write ingress in the shared project."
   }
   assert {
     condition = one([

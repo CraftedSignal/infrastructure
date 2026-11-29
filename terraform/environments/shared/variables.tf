@@ -30,6 +30,10 @@ variable "github_repository_owner_id" {
 variable "github_repository_ids" {
   description = "Trusted repository names paired with immutable GitHub IDs; update together when adapting the repository inputs."
   type        = map(string)
+  # TODO(downloads): add "CraftedSignal/downloads" = "<immutable repository ID>"
+  # once that repository exists (gh api repos/CraftedSignal/downloads --jq .id).
+  # Until then the workload-identity provider precondition fails the plan on
+  # purpose: var.downloads_github_repo is admitted but has no ID to pin.
   default = {
     "CraftedSignal/infrastructure"  = "1477651392"
     "CraftedSignal/error-reporting" = "1314699464"
@@ -69,6 +73,12 @@ variable "platform_github_repo" {
   description = "GitHub repository that publishes the platform release image"
   type        = string
   default     = "CraftedSignal/platform"
+}
+
+variable "downloads_github_repo" {
+  description = "GitHub repository that publishes the download-gate image"
+  type        = string
+  default     = "CraftedSignal/downloads"
 }
 
 variable "artifact_registry_reader_service_accounts" {

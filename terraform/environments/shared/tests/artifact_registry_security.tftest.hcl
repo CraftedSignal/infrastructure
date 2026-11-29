@@ -23,6 +23,21 @@ mock_provider "google" {
   }
 
   override_resource {
+    target = google_artifact_registry_repository.downloads
+    values = {
+      name = "downloads"
+    }
+  }
+
+  override_resource {
+    target = google_service_account.downloads_release
+    values = {
+      email = "sa-downloads-release@craftedsignal-shared.iam.gserviceaccount.com"
+      name  = "projects/craftedsignal-shared/serviceAccounts/sa-downloads-release@craftedsignal-shared.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
     target = google_iam_workload_identity_pool.github
     values = {
       name = "projects/671785339580/locations/global/workloadIdentityPools/github-actions"
@@ -182,6 +197,51 @@ run "github_oidc_accepts_only_allowed_repository_main_refs" {
   assert {
     condition     = google_service_account_iam_member.error_reporting_workload_identity.member == "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:CraftedSignal@217312886/error-reporting@1314699464:ref:refs/heads/main"
     error_message = "Error reporting must use the live immutable owner/repository-ID main subject; the legacy name-only subject never matches this repository."
+  }
+}
+
+# The downloads repository ID is supplied here because the committed default
+# deliberately omits it until that repository exists (see variables.tf).
+run "downloads_release_uses_a_repository_scoped_keyless_identity" {
+  command = plan
+
+  variables {
+    github_repository_ids = {
+      "CraftedSignal/infrastructure"  = "1155322151"
+      "CraftedSignal/error-reporting" = "1314699464"
+      "CraftedSignal/platform"        = "1125331223"
+      "CraftedSignal/downloads"       = "1000000001"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      google_artifact_registry_repository_iam_member.downloads_release_writer.repository == google_artifact_registry_repository.downloads.name,
+      google_artifact_registry_repository_iam_member.downloads_release_writer.role == "roles/artifactregistry.writer",
+      google_artifact_registry_repository_iam_member.downloads_release_writer.member == "serviceAccount:sa-downloads-release@craftedsignal-shared.iam.gserviceaccount.com",
+      google_service_account_iam_member.downloads_release_workload_identity.member == "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/CraftedSignal/downloads",
+    ])
+    error_message = "The downloads release must push through a repository-scoped keyless identity bound to its own repository."
+  }
+
+  assert {
+    condition     = strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "(assertion.repository == 'CraftedSignal/downloads' && assertion.repository_id == '1000000001')")
+    error_message = "The shared GitHub OIDC provider must pair the downloads repository name with its immutable ID."
+  }
+
+  assert {
+    condition = alltrue([
+      length([
+        for binding in google_artifact_registry_repository_iam_member.readers : binding
+        if binding.repository == google_artifact_registry_repository.downloads.name &&
+        binding.member == "serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com" &&
+        binding.role == "roles/artifactregistry.reader"
+      ]) == 1,
+      google_artifact_registry_repository_iam_member.downloads_prod_reader.repository == google_artifact_registry_repository.downloads.name,
+      google_artifact_registry_repository_iam_member.downloads_prod_reader.role == "roles/artifactregistry.reader",
+      endswith(google_artifact_registry_repository_iam_member.downloads_prod_reader.member, "@serverless-robot-prod.iam.gserviceaccount.com"),
+    ])
+    error_message = "The prod Terraform deployer and Cloud Run service agent must have repository-scoped read access to the download-gate image."
   }
 }
 

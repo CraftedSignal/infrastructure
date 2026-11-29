@@ -29,6 +29,16 @@ output "error_reporting_workload_identity_provider" {
   value       = google_iam_workload_identity_pool_provider.github.name
 }
 
+output "downloads_artifact_registry_url" {
+  description = "Artifact Registry URL for download-gate images"
+  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.downloads.repository_id}"
+}
+
+output "downloads_release_service_account_email" {
+  description = "Service account email for the downloads GitHub Actions release workflow"
+  value       = google_service_account.downloads_release.email
+}
+
 output "prod_project_id" {
   description = "Production project ID"
   value       = google_project.prod.project_id
