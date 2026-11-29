@@ -22,6 +22,7 @@ variables {
   app_global_rate_limit_count       = 1000
   feed_subscribe_rate_limit_count   = 10
   reporting_rate_limit_count        = 60
+  downloads_login_rate_limit_count  = 10
 }
 
 run "enforced_waf_accepts_security_content_without_route_bypasses" {

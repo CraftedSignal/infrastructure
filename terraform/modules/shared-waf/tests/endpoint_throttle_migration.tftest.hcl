@@ -22,6 +22,7 @@ variables {
   app_global_rate_limit_count       = 1000
   feed_subscribe_rate_limit_count   = 10
   reporting_rate_limit_count        = 60
+  downloads_login_rate_limit_count  = 10
 }
 
 run "quota_migration_omits_only_endpoint_throttles" {
@@ -34,7 +35,7 @@ run "quota_migration_omits_only_endpoint_throttles" {
   assert {
     condition = length([
       for rule in google_compute_security_policy.shared.rule : rule
-      if contains([4000, 4100, 4200, 4300, 4500], rule.priority)
+      if contains([4000, 4100, 4200, 4300, 4500, 4600], rule.priority)
     ]) == 0
     error_message = "The quota migration stage must not add any moved endpoint throttle priority."
   }
@@ -69,7 +70,7 @@ run "quota_migration_omits_only_endpoint_throttles" {
 
   assert {
     condition     = length(google_compute_security_policy.shared.rule) == 15
-    error_message = "The first stage must leave exactly five rule slots for the final endpoint throttles."
+    error_message = "The first stage must leave exactly six rule slots for the final endpoint throttles."
   }
 }
 
@@ -79,13 +80,13 @@ run "endpoint_throttles_default_to_final_ordered_configuration" {
   assert {
     condition = length([
       for rule in google_compute_security_policy.shared.rule : rule
-      if rule.action == "throttle" && contains([4000, 4100, 4200, 4300, 4500], rule.priority)
-    ]) == 5
+      if rule.action == "throttle" && contains([4000, 4100, 4200, 4300, 4500, 4600], rule.priority)
+    ]) == 6
     error_message = "The default final configuration must restore every endpoint throttle after the WAF rules."
   }
 
   assert {
-    condition     = length(google_compute_security_policy.shared.rule) == 20
-    error_message = "The final policy must retain the compact twenty-rule configuration."
+    condition     = length(google_compute_security_policy.shared.rule) == 21
+    error_message = "The final policy must retain the compact configuration: twenty advanced rules and the default rule."
   }
 }

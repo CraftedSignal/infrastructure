@@ -23,6 +23,7 @@ variables {
   app_global_rate_limit_count       = 1000
   feed_subscribe_rate_limit_count   = 10
   reporting_rate_limit_count        = 60
+  downloads_login_rate_limit_count  = 10
 }
 
 run "shared_policy_is_scoped_and_compact" {
@@ -158,6 +159,21 @@ run "shared_policy_is_scoped_and_compact" {
       if rule.priority == 10000
     ])
     error_message = "The unknown-host deny must admit the download-gate host."
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.shared.rule : alltrue([
+        rule.action == "throttle",
+        rule.match[0].expr[0].expression == "request.headers['host'] == 'downloads.example.com' && request.path == '/login' && request.method == 'POST'",
+        rule.rate_limit_options[0].enforce_on_key == "IP",
+        rule.rate_limit_options[0].exceed_action == "deny(429)",
+        rule.rate_limit_options[0].rate_limit_threshold[0].count == 10,
+        rule.rate_limit_options[0].rate_limit_threshold[0].interval_sec == 60,
+      ])
+      if rule.priority == 4600
+    ])
+    error_message = "Download-gate sign-in POSTs must have a per-IP Cloud Armor rate limit scoped to their own host."
   }
 
   assert {

@@ -330,6 +330,9 @@ module "shared_waf" {
   app_global_rate_limit_count     = 1000
   feed_subscribe_rate_limit_count = 10
   reporting_rate_limit_count      = 60
+
+  # License holders sign in a few times a day; the service limits attempts too.
+  downloads_login_rate_limit_count = 10
 }
 
 # The app uses IAM database authentication without a database password.

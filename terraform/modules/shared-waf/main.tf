@@ -330,6 +330,33 @@ resource "google_compute_security_policy" "shared" {
     }
   }
 
+  # The download gate signs license holders in with POST /login and limits
+  # attempts itself; the edge only absorbs floods. Gated with the other endpoint
+  # throttles so a priority migration at the advanced-rule quota frees this slot
+  # too. It takes the policy's twentieth and last advanced-rule slot.
+  dynamic "rule" {
+    for_each = var.enable_endpoint_throttles ? [true] : []
+    content {
+      action      = "throttle"
+      priority    = 4600
+      description = "Rate limit downloads sign-in attempts"
+      match {
+        expr {
+          expression = "${local.downloads_host} && request.path == '/login' && request.method == 'POST'"
+        }
+      }
+      rate_limit_options {
+        conform_action = "allow"
+        exceed_action  = "deny(429)"
+        enforce_on_key = "IP"
+        rate_limit_threshold {
+          count        = var.downloads_login_rate_limit_count
+          interval_sec = 60
+        }
+      }
+    }
+  }
+
   dynamic "rule" {
     for_each = local.app_waf_rules
     content {

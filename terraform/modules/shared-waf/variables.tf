@@ -63,7 +63,7 @@ variable "feed_waf_preview" {
 }
 
 variable "enable_endpoint_throttles" {
-  description = "Enable the five endpoint throttles after their quota-safe priority migration. Temporarily set false for the first apply to remove legacy priorities; return to true for the second apply and leave true afterwards. Reporting and global throttles remain enabled in both stages."
+  description = "Enable the six endpoint throttles after their quota-safe priority migration. Temporarily set false for the first apply to remove legacy priorities; return to true for the second apply and leave true afterwards. Reporting and global throttles remain enabled in both stages."
   type        = bool
   default     = true
 }
@@ -95,6 +95,11 @@ variable "feed_subscribe_rate_limit_count" {
 
 variable "reporting_rate_limit_count" {
   type = number
+}
+
+variable "downloads_login_rate_limit_count" {
+  description = "Per-IP sign-in POSTs per minute allowed on the download gate."
+  type        = number
 }
 
 variable "app_recaptcha_enforcement_preview" {
