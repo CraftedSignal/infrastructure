@@ -13,8 +13,13 @@ locals {
     ], [
     for container in yamldecode(file("${path.module}/../../../k8s/base/vacuum-analyze-job.yaml")).spec.template.spec.containers : container.image
   ])
-  approved_vendor_images = toset([
+  approved_vendor_images = toset(concat([
     for image in local.vendor_workload_image_references :
     replace(image, "/:[^/:@]+(@sha256:[a-f0-9]{64})$/", "$1")
-  ])
+    ], [
+    # Keep the deployed Temporal Cloud SQL proxy restartable during the
+    # transition to the newer digest in cloudsql-proxy.yaml. Remove after
+    # the deployment and its rollback window no longer use this image.
+    "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89",
+  ]))
 }

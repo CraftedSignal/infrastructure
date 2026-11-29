@@ -26,10 +26,11 @@ run "blocking_admission_covers_maintenance_and_vendor_images" {
   }
   assert {
     condition = (
-      length(local.approved_vendor_images) == 4 &&
+      length(local.approved_vendor_images) == 5 &&
       alltrue([for image in local.approved_vendor_images : can(regex("^[a-z0-9.-]+/[A-Za-z0-9._/-]+@sha256:[a-f0-9]{64}$", image))]) &&
       length([for image in local.approved_vendor_images : image if startswith(image, "docker.io/library/postgres@sha256:")]) == 1 &&
-      length([for image in local.approved_vendor_images : image if startswith(image, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:")]) == 1
+      length([for image in local.approved_vendor_images : image if startswith(image, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:")]) == 2 &&
+      contains(local.approved_vendor_images, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89")
     )
     error_message = "Both maintenance containers and both Temporal vendor images need exact immutable approvals; mutable images and registry wildcards are forbidden."
   }
