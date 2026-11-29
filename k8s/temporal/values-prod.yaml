@@ -63,6 +63,28 @@ server:
   # Keys and defaults verified against temporalio/server v1.30.2 (the running
   # image) in common/dynamicconfig/constants.go.
   dynamicConfig:
+    # Temporal 1.32 keeps expired workflow cache entries until accessed or
+    # displaced unless the background sweeper is enabled at process startup.
+    # The sweeper can stop early at a pinned or unexpired entry, so it does not
+    # guarantee prompt removal of every expired entry.
+    history.cacheBackgroundEvict:
+      - value:
+          Enabled: true
+          LoopInterval: 1m
+          MaxEntryPerCall: 1024
+        constraints: {}
+
+    # Replace the 512 KiB-per-shard event caches with one bounded cache per
+    # history process. The cap is on serialized event size, not Go heap size.
+    # These settings require restarting the history deployment after updating
+    # the dynamic ConfigMap; the chart does not checksum that ConfigMap.
+    history.enableHostLevelEventsCache:
+      - value: true
+        constraints: {}
+    history.eventsHostLevelCacheMaxSizeBytes:
+      - value: 33554432 # 32 MiB per history process
+        constraints: {}
+
     # Range-deletion of acked tasks. Default 30s x 512 shards x 3 queues was
     # the dominant source of the RangeComplete* timeouts.
     history.timerProcessorUpdateAckInterval:

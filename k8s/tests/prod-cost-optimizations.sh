@@ -2,6 +2,7 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+ruby "$repo_root/k8s/tests/temporal-cache-policy.rb"
 rendered=$(mktemp)
 trap 'rm -f "$rendered"' EXIT
 
@@ -154,7 +155,8 @@ assert_equal(migrate_container["args"], ["-config", "/app/config.yml", "-mode", 
 assert_equal(migrate_pod["serviceAccountName"], app.dig("spec", "template", "spec", "serviceAccountName"), "migrate Job service account matches app")
 assert_equal(migrate_pod["securityContext"], app.dig("spec", "template", "spec", "securityContext"), "migrate Job pod securityContext matches app")
 assert_equal(migrate_container["securityContext"], app_container["securityContext"], "migrate Job container securityContext matches app")
-assert_equal(migrate_container["envFrom"], app_container["envFrom"], "migrate Job envFrom matches app")
+app_env_without_license = app_container["envFrom"].reject { |source| source.dig("secretRef", "name") == "craftedsignal-license" }
+assert_equal(migrate_container["envFrom"], app_env_without_license, "migrate Job envFrom matches app without license secret")
 assert_equal(migrate_container["env"], app_container["env"], "migrate Job env matches app")
 assert_equal(migrate_pod["volumes"], app.dig("spec", "template", "spec", "volumes"), "migrate Job volumes match app")
 assert_equal(migrate_container["volumeMounts"], app_container["volumeMounts"], "migrate Job volumeMounts match app")
