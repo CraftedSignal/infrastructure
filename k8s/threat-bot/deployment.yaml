@@ -62,6 +62,12 @@ spec:
                 secretKeyRef:
                   name: ti-bot-secrets
                   key: brave-search-api-key
+            - name: ABUSECH_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ti-bot-secrets
+                  key: abusech-auth-key
+                  optional: true
           ports:
             - name: health
               containerPort: 8086
