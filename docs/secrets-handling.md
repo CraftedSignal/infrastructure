@@ -28,6 +28,13 @@ deployed configuration are verified.
 - Error-reporting private-key and webhook versions are managed by the
   error-reporting bootstrap/rotation process. Terraform retains the secret
   containers, IAM, and Cloud Run secret references, not duplicate versions.
+- The download gate reads two GitHub App private keys,
+  `downloads-github-app-private-key-prod` and
+  `downloads-licenses-github-app-private-key-prod`. Their versions are added
+  and rotated out of band by the owner of those Apps; Terraform creates the
+  containers, grants the `downloads-prod` runtime identity access to exactly
+  these two, and references `latest` from Cloud Run. A rotated key reaches the
+  service with its next revision or cold start.
 
 ## Write-only alert credentials
 

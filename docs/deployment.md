@@ -75,6 +75,35 @@ Its incident bucket is detached from Terraform with `removed` and
 and objects while leaving their existing lifecycle expiry in effect. Keep that
 migration block until all installations have applied the retirement.
 
+The download gate (`downloads-prod`, `downloads.craftedsignal.io`) lets on-prem
+license holders sign in and fetch release files. Its source is the private
+`downloads` repository; Terraform holds everything else in
+`terraform/modules/downloads`, `terraform/environments/prod/downloads.tf` and
+`terraform/environments/shared/downloads.tf`. It is brought up in this order,
+because each step needs the one before it:
+
+1. Create the repository and add its immutable ID to `github_repository_ids`
+   (shared). The federation provider's precondition fails the shared plan until
+   that entry exists.
+2. Create the two GitHub Apps (one reads the releases repository, one reads the
+   active-license list) and supply their four App and installation IDs to the
+   production root. They have no default, so a production plan fails without
+   them.
+3. Apply with `downloads_container_image` empty. This creates the registry and
+   release identity (shared), and the runtime identity, the two empty secret
+   containers and the Firestore database (production). No service, load
+   balancer or DNS record exists yet.
+4. Add one version to each secret container: the Apps' private keys, out of
+   band. Terraform never holds them.
+5. Publish an image from the downloads repository's release workflow.
+6. Commit its scanned digest as `downloads_container_image`, add the matching
+   pin to `tools/runtime-security/config.json`, and apply. This creates the
+   service, the load balancer, the managed certificate, the alerts and the DNS
+   record; the certificate takes a few minutes to provision once DNS resolves.
+
+Later releases repeat steps 5 and 6. Firestore's TTL policy and composite index
+build asynchronously after the apply that creates them.
+
 Deployments are designed to run from the protected main branch of this repository.
 Before publication, drain old runs, review retained history and logs, and install
 and verify the public repository controls and cloud federation. Authenticated Claude review remains disabled. Runtime-security reporting must remain
