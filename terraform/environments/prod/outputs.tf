@@ -94,3 +94,33 @@ output "feed_notifier_dispatch_token_secret_id" {
   description = "Secret Manager ID for the notifier's dispatch bearer token (set out-of-band, then mirror to GH Actions secret)."
   value       = module.feed_notifier.dispatch_token_secret_id
 }
+
+output "downloads_url" {
+  description = "Cloud Run *.run.app URL for the download gate (private: ingress is load balancer only). Empty until an image is pinned."
+  value       = module.downloads.service_url
+}
+
+output "downloads_lb_url" {
+  description = "Public HTTPS URL of the download gate via the Cloud Armor-fronted LB."
+  value       = module.downloads.lb_url
+}
+
+output "downloads_global_ip" {
+  description = "Global static IP for the download gate's LB; its Cloudflare A record is managed here. Empty until an image is pinned."
+  value       = module.downloads.load_balancer_ip
+}
+
+output "downloads_service_account" {
+  description = "Runtime service account of the download gate."
+  value       = module.downloads.service_account_email
+}
+
+output "downloads_github_app_private_key_secret_id" {
+  description = "Secret Manager ID for the releases GitHub App private key (set out-of-band)."
+  value       = module.downloads.github_app_private_key_secret_id
+}
+
+output "downloads_licenses_github_app_private_key_secret_id" {
+  description = "Secret Manager ID for the licenses GitHub App private key (set out-of-band)."
+  value       = module.downloads.licenses_github_app_private_key_secret_id
+}

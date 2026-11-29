@@ -192,13 +192,21 @@ locals {
     "cloudscheduler.locations.get",
     "cloudscheduler.locations.list",
 
-    # Firestore database lifecycle only; no document or export/import access.
+    # Firestore database, composite-index and field-TTL lifecycle only; no
+    # document or export/import access. Index and field changes are
+    # long-running operations that the provider polls.
     "datastore.databases.create",
     "datastore.databases.delete",
     "datastore.databases.get",
     "datastore.databases.getMetadata",
     "datastore.databases.list",
     "datastore.databases.update",
+    "datastore.indexes.create",
+    "datastore.indexes.delete",
+    "datastore.indexes.get",
+    "datastore.indexes.list",
+    "datastore.indexes.update",
+    "datastore.operations.get",
 
     # Cloud SQL infrastructure without SQL execution, import, or export.
     "cloudsql.databases.create",

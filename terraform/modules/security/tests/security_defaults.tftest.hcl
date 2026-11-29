@@ -217,6 +217,8 @@ run "security_defaults" {
         "containeranalysis.notes.getIamPolicy",
         "datastore.databases.get",
         "datastore.databases.getMetadata",
+        "datastore.indexes.get",
+        "datastore.operations.get",
         "pubsub.subscriptions.get",
         "pubsub.topics.get",
         "run.jobs.get",

@@ -149,6 +149,60 @@ variable "downloads_domain" {
   default     = "downloads.craftedsignal.io"
 }
 
+variable "downloads_container_image" {
+  description = <<-EOT
+    Artifact Registry image for the download gate, pinned by digest
+    (europe-west1-docker.pkg.dev/craftedsignal-shared/downloads/downloads@sha256:...).
+    Empty until the downloads release workflow has published its first image:
+    the service, its load balancer and its DNS record are created once a
+    scanned digest is committed here. Add the matching pin to
+    tools/runtime-security/config.json in the same change.
+  EOT
+  type        = string
+  default     = ""
+}
+
+# The two GitHub Apps do not exist yet, so these four IDs have no default and
+# a plan fails until they are supplied. They are identifiers, not credentials;
+# the Apps' private keys go to Secret Manager and never through Terraform.
+
+variable "downloads_github_app_id" {
+  description = "ID of the GitHub App through which the download gate reads CraftedSignal/releases."
+  type        = string
+}
+
+variable "downloads_github_installation_id" {
+  description = "Installation ID of the releases GitHub App on the CraftedSignal organization."
+  type        = string
+}
+
+variable "downloads_licenses_github_app_id" {
+  description = "ID of the GitHub App through which the download gate reads the active-license list in CraftedSignal/licensing."
+  type        = string
+}
+
+variable "downloads_licenses_github_installation_id" {
+  description = "Installation ID of the licenses GitHub App on the CraftedSignal organization."
+  type        = string
+}
+
+variable "downloads_public_invocation" {
+  description = <<-EOT
+    Grant allUsers the Cloud Run invoker on the download gate. Org policy
+    `iam.allowedPolicyMemberDomains` blocks this unless the service carries
+    the project's `public_access=true` tag; default false, as for
+    var.feed_notifier_public_invocation.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "downloads_public_access_tag_value" {
+  description = "Existing `public_access=true` tag value (tagValues/<id>) bound to the download gate when downloads_public_invocation is true. Empty binds no tag."
+  type        = string
+  default     = ""
+}
+
 variable "slack_channel" {
   description = "Slack channel for alerts"
   type        = string

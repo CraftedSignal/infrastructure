@@ -129,7 +129,7 @@ class CiRetainedInputsTest < Minitest::Test
     assert_includes commands, "k8s/tests/workload-network-boundaries.sh"
     security = document.dig("jobs", "terraform-security-modules")
     refute_nil security, "Root Terraform tests do not execute child module security/WAF tests"
-    assert_equal %w[security shared-waf error_reporting monitoring feed-notifier kms-version-cleanup networking],
+    assert_equal %w[security shared-waf error_reporting monitoring feed-notifier downloads kms-version-cleanup networking],
       security.dig("strategy", "matrix", "module")
     refute_match(/secrets\.|id-token/, security.to_s)
     assert_includes Array(job.fetch("needs")), "terraform-security-modules"

@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, kms-version-cleanup, networking]
+        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, downloads, kms-version-cleanup, networking]
     defaults:
       run:
         working-directory: terraform/modules/${{ matrix.module }}

@@ -27,6 +27,14 @@ feed_notifier_service_url = "https://notify.craftedsignal.io"
 # error_reporting_container_image    = "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function@sha256:..."
 # The error-reporting keys and webhook are read from Secret Manager.
 
+# Download gate. The four GitHub App identifiers are required (synthetic here); the image stays
+# unset until the downloads release workflow has published a scanned digest.
+downloads_github_app_id                   = "1000001"
+downloads_github_installation_id          = "20000001"
+downloads_licenses_github_app_id          = "1000002"
+downloads_licenses_github_installation_id = "20000002"
+# downloads_container_image = "europe-west1-docker.pkg.dev/craftedsignal-shared/downloads/downloads@sha256:..."
+
 # Reserved for project budgets. Nothing reads it yet: create the budget in the
 # Billing Console (see terraform/modules/monitoring/budget.tf).
 # billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
