@@ -355,9 +355,10 @@ web:
 admintools:
   enabled: false
   # The upstream schema Job reuses admintools.nodeSelector even when
-  # admintools itself is disabled.
+  # admintools itself is disabled. Share the running Temporal pool so its
+  # inert completion job cannot scale up a separate node just to print a line.
   nodeSelector:
-    cloud.google.com/compute-class: "craftedsignal-confidential-sev"
+    cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
 
 # Keep short-lived Helm schema and test pods small. Without explicit requests,
 # GKE Autopilot defaults each pod to 500m CPU / 2Gi and can add a node just to

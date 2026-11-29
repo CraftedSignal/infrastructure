@@ -257,6 +257,7 @@ assert_equal(temporal.dig("securityContext", "seccompProfile", "type"), "Runtime
   assert_preferred_hostname_spread(values, "Temporal #{component}")
 end
 assert_owned_tolerations(temporal_values.dig("server", "tolerations"), "craftedsignal-confidential-sev-ondemand", "Temporal server")
+assert_equal(temporal_values.dig("admintools", "nodeSelector", "cloud.google.com/compute-class"), "craftedsignal-confidential-sev-ondemand", "Temporal schema job shares the existing on-demand pool")
 
 %w[schema test].each do |component|
   component_values = temporal_values.fetch(component)
