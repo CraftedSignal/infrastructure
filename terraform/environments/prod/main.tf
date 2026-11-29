@@ -297,7 +297,7 @@ module "platform" {
   depends_on = [module.networking, module.security]
 }
 
-# One host-aware policy serves all three external backends. State moves in
+# One host-aware policy serves all four external backends. State moves in
 # waf_migration.tf preserve the existing app policy and both reCAPTCHA keys.
 module "shared_waf" {
   source = "../../modules/shared-waf"
@@ -308,6 +308,7 @@ module "shared_waf" {
   feed_domain      = var.feed_notifier_domain
   feed_site_origin = var.feed_notifier_site_origin
   reporting_domain = "reporting.craftedsignal.io"
+  downloads_domain = var.downloads_domain
 
   app_recaptcha_score_threshold     = 0.3
   feed_recaptcha_score_threshold    = 0.5

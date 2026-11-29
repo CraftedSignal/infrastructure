@@ -9,6 +9,7 @@ variables {
   feed_domain                       = "notify.example.com"
   feed_site_origin                  = "https://feed.example.com"
   reporting_domain                  = "reporting.example.com"
+  downloads_domain                  = "downloads.example.com"
   app_recaptcha_score_threshold     = 0.3
   app_recaptcha_enforcement_preview = false
   feed_recaptcha_score_threshold    = 0.5

@@ -28,6 +28,11 @@ variable "reporting_domain" {
   type        = string
 }
 
+variable "downloads_domain" {
+  description = "Download-gate host protected by downloads-specific rules."
+  type        = string
+}
+
 variable "app_recaptcha_score_threshold" {
   type = number
 }

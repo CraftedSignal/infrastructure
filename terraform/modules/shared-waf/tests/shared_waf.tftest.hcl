@@ -9,6 +9,7 @@ variables {
   feed_domain                       = "notify.example.com"
   feed_site_origin                  = "https://feed.example.com"
   reporting_domain                  = "reporting.example.com"
+  downloads_domain                  = "downloads.example.com"
   app_recaptcha_score_threshold     = 0.3
   app_recaptcha_enforcement_preview = true
   feed_recaptcha_score_threshold    = 0.5
@@ -116,6 +117,47 @@ run "shared_policy_is_scoped_and_compact" {
       if rule.priority == 1200
     ])
     error_message = "The notifier must deny unknown routes at the edge while retaining every supported path."
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.shared.rule : alltrue([
+        rule.action == "deny(404)",
+        strcontains(rule.match[0].expr[0].expression, "request.headers['host'] == 'reporting.example.com' && !(${local.reporting_allowed_path})"),
+        strcontains(rule.match[0].expr[0].expression, "request.headers['host'] == 'downloads.example.com' && !(${local.downloads_allowed_path})"),
+      ])
+      if rule.priority == 1210
+    ])
+    error_message = "Reporting and the download gate must each deny unknown routes at the edge, scoped to their own host."
+  }
+
+  assert {
+    condition = alltrue([
+      for path in [
+        "/", "/healthz", "/login", "/logout", "/assets/app.css", "/assets/fonts/inter.woff2",
+        "/download/v1.4.0/craftedsignal-linux-amd64.tar.gz",
+      ] : can(regex(regex("'([^']+)'", local.downloads_allowed_path)[0], path))
+    ])
+    error_message = "The download-gate route allowlist must admit every route the service serves."
+  }
+
+  assert {
+    condition = alltrue([
+      for path in [
+        "/.env", "/.git/config", "/admin", "/login/x", "/assets/", "/download", "/download/v1.4.0",
+        "/download/v1.4.0/a/b", "/healthz/x",
+      ] : !can(regex(regex("'([^']+)'", local.downloads_allowed_path)[0], path))
+    ])
+    error_message = "The download-gate route allowlist must reject scanner probes and partial download paths."
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.shared.rule :
+      strcontains(rule.match[0].expr[0].expression, "request.headers['host'] == 'downloads.example.com'")
+      if rule.priority == 10000
+    ])
+    error_message = "The unknown-host deny must admit the download-gate host."
   }
 
   assert {

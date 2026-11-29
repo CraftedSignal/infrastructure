@@ -141,6 +141,14 @@ variable "error_reporting_container_image" {
   default     = "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function@sha256:7d3fd861b5b3d8ff699dd26d8f3cef9eacbfb36f3e64bb0ac2a381b062ad09d9"
 }
 
+# --- downloads inputs ---------------------------------------------------------
+
+variable "downloads_domain" {
+  description = "Public host of the download gate for on-prem license holders."
+  type        = string
+  default     = "downloads.craftedsignal.io"
+}
+
 variable "slack_channel" {
   description = "Slack channel for alerts"
   type        = string

@@ -2,9 +2,14 @@ locals {
   app_host               = "request.headers['host'] == '${var.app_domain}'"
   feed_host              = "request.headers['host'] == '${var.feed_domain}'"
   reporting_host         = "request.headers['host'] == '${var.reporting_domain}'"
+  downloads_host         = "request.headers['host'] == '${var.downloads_domain}'"
   feed_public            = "!(request.method == 'POST' && (request.path == '/dispatch' || request.path == '/flush-pending'))"
   reporting_allowed_path = "request.path.matches('^/(?:healthz|logs)$')"
   feed_allowed_path      = "request.path.matches('^/(?:healthz|subscribe|verify|unsubscribe|dispatch|flush-pending)$')"
+
+  # The download gate serves its index at /, sign-in and sign-out, embedded
+  # assets and /download/{tag}/{name} (CraftedSignal/downloads pkg/web/router.go).
+  downloads_allowed_path = "request.path.matches('^/(?:healthz|login|logout|assets/.+|download/[^/]+/[^/]+)?$')"
 
   # Unauthenticated credential/ceremony POSTs submitted from our own auth
   # pages, which load the reCAPTCHA session-token script (RE2, no capture
@@ -196,15 +201,17 @@ resource "google_compute_security_policy" "shared" {
     }
   }
 
-  # Reporting ingest exposes only /logs and /healthz. Reject scanner probes
-  # (/.env, /.git/config, ...) at the edge instead of default-allowing them.
+  # Reporting ingest exposes only /logs and /healthz, and the download gate only
+  # the routes in local.downloads_allowed_path. Reject scanner probes (/.env,
+  # /.git/config, ...) at the edge instead of default-allowing them. Both hosts
+  # share this rule: the policy has one advanced-rule slot left.
   rule {
     action      = "deny(404)"
     priority    = 1210
-    description = "Block unknown reporting routes at the edge"
+    description = "Block unknown reporting and downloads routes at the edge"
     match {
       expr {
-        expression = "${local.reporting_host} && !(${local.reporting_allowed_path})"
+        expression = "(${local.reporting_host} && !(${local.reporting_allowed_path})) || (${local.downloads_host} && !(${local.downloads_allowed_path}))"
       }
     }
   }
@@ -380,7 +387,7 @@ resource "google_compute_security_policy" "shared" {
     description = "Block unknown hosts and direct-IP requests"
     match {
       expr {
-        expression = "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host})"
+        expression = "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host} || ${local.downloads_host})"
       }
     }
   }
