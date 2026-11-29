@@ -1,7 +1,7 @@
 {
-  "image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/app@sha256:2c7cdf7faccf57bd024aa4fceead950883003cd05eb705a8e41ff7638ad8e86b",
+  "image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/app@sha256:f9279b9b2cfbd7272d77fce42088962822147b2c65045084715e4c667480c8d4",
   "schema_version": 1,
   "source_repository": "CraftedSignal/platform",
-  "source_sha": "a4e0cc096e608fe8a47e6903fb25ec65f6be54ae",
-  "version": "0.16.3-446-ga4e0cc09"
+  "source_sha": "93ad211879f426dbda9d30036c39ec1d3045276f",
+  "version": "0.16.3-447-g93ad2118"
 }
