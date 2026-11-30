@@ -24,6 +24,7 @@ run "binary_authorization_denials_are_distinct_from_other_admission_denials" {
       strcontains(google_monitoring_alert_policy.binary_auth_denial.conditions[0].condition_matched_log[0].filter, "Binary Authorization"),
       strcontains(google_monitoring_alert_policy.binary_auth_denial.conditions[0].condition_matched_log[0].filter, "imagepolicywebhook.image-policy.k8s.io"),
       strcontains(google_monitoring_alert_policy.k8s_forbidden_access.conditions[0].condition_matched_log[0].filter, "exec"),
+      strcontains(google_monitoring_alert_policy.k8s_forbidden_access.conditions[0].condition_matched_log[0].filter, "GKE Warden constraints violations"),
     ])
     error_message = "Image denial alerts must identify Binary Authorization pod admissions, while forbidden exec access remains monitored separately."
   }

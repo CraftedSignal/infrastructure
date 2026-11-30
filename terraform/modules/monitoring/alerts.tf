@@ -929,8 +929,8 @@ resource "google_monitoring_alert_policy" "binary_auth_denial" {
   }
 }
 
-# Alert: Unauthorized K8s API access (RBAC denials on sensitive resources)
-# Catches forbidden access to secrets, exec into pods, RBAC modifications
+# Alert: Denied K8s API access (RBAC and Warden denials on sensitive resources)
+# Catches denied access to secrets, exec into pods, RBAC modifications
 resource "google_monitoring_alert_policy" "k8s_forbidden_access" {
   display_name = "K8s Forbidden API Access (${var.environment})"
   project      = var.project_id
@@ -943,7 +943,10 @@ resource "google_monitoring_alert_policy" "k8s_forbidden_access" {
         resource.type="k8s_cluster"
         AND log_id("cloudaudit.googleapis.com%2Factivity")
         AND protoPayload.response.status="Failure"
-        AND protoPayload.response.reason="Forbidden"
+        AND (
+          protoPayload.response.reason="Forbidden"
+          OR protoPayload.response.reason="GKE Warden constraints violations"
+        )
         AND protoPayload.methodName=~"(secrets|exec|clusterrole|rolebinding|serviceaccount)"
       EOT
 
@@ -979,8 +982,9 @@ resource "google_monitoring_alert_policy" "k8s_forbidden_access" {
 
       ### Investigation Steps
       1. Determine if this was a legitimate access attempt or a privilege escalation probe
-      2. Review RBAC bindings: `kubectl get clusterrolebindings,rolebindings -A`
-      3. If suspicious: check for compromised credentials or service accounts
+      2. Check whether the message identifies an RBAC denial or a GKE Warden restriction
+      3. For RBAC denials, review bindings: `kubectl get clusterrolebindings,rolebindings -A`
+      4. If suspicious: check for compromised credentials or service accounts
     EOT
     mime_type = "text/markdown"
   }
