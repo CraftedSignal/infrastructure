@@ -1,7 +1,8 @@
 # Emergency access
 
-**Status: GCP emergency controls provisioned; login-only alert delivery and
-recovery drills deferred by the operator.** On 2026-11-15 the operator reported
+**Status: GCP emergency controls provisioned; the operator reports emergency
+sign-in and alert delivery work, while GCP recovery remains unverified.** On
+2026-11-15 the operator reported
 creating the dedicated Cloud Identity Free account without a paid license,
 enrolling one FIDO2 key, enabling
 2-Step Verification, assigning directory Super Admin, and successfully testing a
@@ -16,12 +17,26 @@ reads remained available while custom-role and sink write permissions were absen
 `BREAKGLASS_USER_EMAILS` contains only the single dormant emergency account in the matching
 GitHub and private shared inputs; the bootstrap expiry input is empty.
 
+On 2026-11-30 the operator confirmed that emergency sign-in and alert delivery
+work. This is an operator attestation; the confirmation did not identify the
+event time, alert route or mailbox, or establish a failed-login test, a
+login-only GCP audit event, or an independent GCP recovery action. A read-only
+query of the dedicated audit bucket's `_AllLogs` view on that date returned no
+entries, including with no time filter; the bucket metric returned no time
+series for the preceding seven days. Other shared-project log views returned
+entries. The sink was enabled, included children and had no exclusions; its
+filter included the emergency principal and data-access audit logs, and its
+writer had the two configured project logging roles. Investigate the missing
+bucket evidence with the event time, source event, Google Cloud data-sharing
+status and alert route; allow for Workspace and metric delivery latency. Do not
+infer from the query alone that the reported alert failed or that delivery is
+end-to-end verified.
+
 The operator explicitly selected their own organization mailbox for alerts. This
 mailbox depends on the same Google organization; it is not an independent
 notification path during an organization-wide sign-in failure. Configuration
-checks do not establish that an email was received or that emergency recovery
-works. The operator deferred those drills. Keep the existing human Owner and
-organization recovery access
+checks and the reported sign-in do not establish that GCP recovery works. Keep
+the existing human Owner and organization recovery access
 until the independent recovery drills below succeed. A clean Terraform plan does
 not prove emergency access exists.
 
@@ -116,7 +131,7 @@ The shared root owns all emergency controls in `breakglass.tf`:
 
 The bucket and emergency IAM memberships have Terraform `prevent_destroy`.
 This prevents planned Terraform deletion, not deletion by an authorized person
-outside Terraform. Retention is not irreversibly locked. Rotate accounts by
+outside Terraform. The bucket has locked 365-day retention. Rotate accounts by
 keeping the account identity stable when rotating passwords and hardware keys.
 Replacing the identity itself is a controlled maintenance change: first provision
 and verify the replacement directory account without GCP grants, and confirm an
