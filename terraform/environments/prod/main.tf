@@ -30,7 +30,7 @@ terraform {
   }
 
   backend "gcs" {
-    bucket = "craftedsignal-tfstate-prod-589210153874"
+    bucket = "craftedsignal-tfstate"
     prefix = "prod"
   }
 }

@@ -32,6 +32,8 @@ run "alerts_cover_automated_backup_failures_and_recency" {
       strcontains(google_monitoring_alert_policy.cloudsql_backup_recency.conditions[0].condition_matched_log[0].filter, "check_error"),
       length(google_monitoring_alert_policy.cloudsql_backup_failure.notification_channels) == 1,
       length(google_monitoring_alert_policy.cloudsql_backup_recency.notification_channels) == 1,
+      google_monitoring_alert_policy.cloudsql_backup_failure.alert_strategy[0].notification_rate_limit[0].period == "3600s",
+      google_monitoring_alert_policy.cloudsql_backup_recency.alert_strategy[0].notification_rate_limit[0].period == "3600s",
     ])
     error_message = "Cloud SQL must alert on failed automated backups and stale or failed scheduled freshness checks."
   }
