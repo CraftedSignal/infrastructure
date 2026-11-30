@@ -90,7 +90,7 @@ run "production_state_audit_is_locked_and_covers_access_and_changes" {
       google_logging_project_bucket_config.state_bucket_audit.location == "europe-west1",
       google_logging_project_bucket_config.state_bucket_audit.retention_days == 365,
       google_logging_project_bucket_config.state_bucket_audit.locked,
-      google_logging_project_sink.state_bucket_audit.unique_writer_identity == false,
+      google_logging_project_sink.state_bucket_audit.unique_writer_identity,
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "craftedsignal-tfstate-prod-589210153874"),
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "cloudaudit.googleapis.com/data_access"),
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "storage.buckets.setIamPolicy"),

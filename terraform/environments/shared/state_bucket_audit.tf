@@ -244,12 +244,14 @@ resource "google_logging_project_bucket_config" "state_bucket_audit" {
 }
 
 resource "google_logging_project_sink" "state_bucket_audit" {
-  project                = var.project_id
-  name                   = "terraform-state-audit"
-  description            = "State-bucket data access and storage IAM policy changes."
-  destination            = "logging.googleapis.com/${google_logging_project_bucket_config.state_bucket_audit.name}"
-  filter                 = local.terraform_state_audit_sink_filter
-  unique_writer_identity = false
+  project     = var.project_id
+  name        = "terraform-state-audit"
+  description = "State-bucket data access and storage IAM policy changes."
+  destination = "logging.googleapis.com/${google_logging_project_bucket_config.state_bucket_audit.name}"
+  filter      = local.terraform_state_audit_sink_filter
+  # The provider reads this as true when the API omits the identity. Same-project
+  # log-bucket sinks have no writer identity and need no additional IAM grant.
+  unique_writer_identity = true
 
   depends_on = [
     google_project_iam_member.state_bucket_audit_config,
