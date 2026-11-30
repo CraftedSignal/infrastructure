@@ -168,6 +168,13 @@ locals {
   EOT
 }
 
+# These are the same shared-project APIs previously managed for break-glass
+# monitoring. Move their state rather than destroying and re-creating them.
+moved {
+  from = google_project_service.breakglass
+  to   = google_project_service.state_bucket_audit
+}
+
 resource "google_project_service" "state_bucket_audit" {
   for_each           = toset(["logging.googleapis.com", "monitoring.googleapis.com"])
   project            = var.project_id
