@@ -3,9 +3,9 @@
 
 # Production image (digest-based for immutability)
 # Update the digest for each deployment to ensure reproducible releases
-# Source: CraftedSignal/platform@b1e92770c9ee2097e8b91713fa8ca20cecf37916
+# Source: CraftedSignal/platform@0051164a99f7c7e15a3c4d402e1c86509fa597ee
 image:
-  digest: "sha256:6b1f8943931eea86d914d3666ef24943205f77c22d1522b04e29ed24fc21eaa2"
+  digest: "sha256:b406279f32c66a34c11f9811659e752659f4f971df8b9ac5ffde7255db5279a9"
 
 # Share reliable confidential capacity with Temporal. A separate Spot class
 # kept lightly loaded nodes alive even when the reliable pool had free capacity.
