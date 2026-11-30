@@ -111,6 +111,63 @@ class RepositorySecurityTest(unittest.TestCase):
             module.apply_public_controls(api, module.load_policy())
         self.assertTrue(all(method == 'GET' for _, method, _ in calls))
 
+    def test_staged_public_controls_refuse_private_and_changed_head_before_writes(self):
+        module = self.load()
+        for private, heads in [(True, ['current']), (False, ['current', 'changed'])]:
+            calls = []
+            def api(endpoint, method='GET', data=None):
+                calls.append((endpoint, method, data))
+                if endpoint == '':
+                    return {'private': private, 'default_branch': 'main'}
+                if endpoint == '/commits/main':
+                    return {'sha': heads.pop(0)}
+                if endpoint == '/rulesets?per_page=100':
+                    return []
+                raise AssertionError(endpoint)
+            with self.assertRaises(RuntimeError):
+                module.apply_staged_public_controls(api, module.load_policy())
+            self.assertTrue(all(method == 'GET' for _, method, _ in calls))
+
+    def test_staged_public_controls_install_reviewed_rules_without_waiting_for_checks(self):
+        module = self.load()
+        policy = module.load_policy()
+        calls = []
+        def api(endpoint, method='GET', data=None):
+            calls.append((endpoint, method, data))
+            if endpoint == '' and method == 'GET':
+                return {'private': False, 'default_branch': 'main'}
+            if endpoint == '/commits/main':
+                return {'sha': 'current'}
+            if endpoint == '/rulesets?per_page=100':
+                return []
+            return {}
+        module.apply_staged_public_controls(api, policy)
+        writes = [(endpoint, method, data) for endpoint, method, data in calls if method != 'GET']
+        self.assertEqual(('/rulesets', 'POST', policy['public_ruleset']), writes[0])
+        self.assertTrue(any(endpoint == '/private-vulnerability-reporting' for endpoint, _, _ in writes))
+        self.assertFalse(any('check-runs' in endpoint for endpoint, _, _ in calls))
+        self.assertTrue(all('visibility' not in (data or {}) and 'private' not in (data or {})
+                            for _, _, data in writes))
+
+    def test_staged_public_controls_reject_duplicate_rulesets_before_writes(self):
+        module = self.load()
+        policy = module.load_policy()
+        calls = []
+        def api(endpoint, method='GET', data=None):
+            calls.append((endpoint, method, data))
+            if endpoint == '':
+                return {'private': False, 'default_branch': 'main'}
+            if endpoint == '/commits/main':
+                return {'sha': 'current'}
+            if endpoint == '/rulesets?per_page=100':
+                rule = {'name': policy['public_ruleset']['name'], 'source_type': 'Repository',
+                        'source': module.REPOSITORY, 'id': 1}
+                return [rule, dict(rule, id=2)]
+            raise AssertionError(endpoint)
+        with self.assertRaisesRegex(RuntimeError, 'Multiple managed rulesets'):
+            module.apply_staged_public_controls(api, policy)
+        self.assertTrue(all(method == 'GET' for _, method, _ in calls))
+
     def test_public_controls_require_success_on_current_main_from_github_actions(self):
         module = self.load()
         for head_sha, app_id, conclusion in [('old', 15368, 'success'), ('current', 42, 'success'), ('current', 15368, 'failure')]:

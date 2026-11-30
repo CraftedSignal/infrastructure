@@ -93,6 +93,24 @@ def require_main_check(api, policy):
 
 def apply_public_controls(api, policy):
     branch, sha = require_main_check(api, policy)
+    install_public_controls(api, policy, branch, sha)
+
+
+def apply_staged_public_controls(api, policy):
+    """Install blocking rules immediately after publication, before CI succeeds."""
+    repository = api('')
+    if repository.get('private') is not False:
+        raise RuntimeError('Staged public controls refuse a private or unknown-visibility repository')
+    if repository.get('default_branch') != 'main':
+        raise RuntimeError('Staged public controls require main as the default branch')
+    branch = 'main'
+    sha = api('/commits/main')['sha']
+    if not isinstance(sha, str) or not sha:
+        raise RuntimeError('Could not identify the current main commit')
+    install_public_controls(api, policy, branch, sha)
+
+
+def install_public_controls(api, policy, branch, sha):
     rulesets = api('/rulesets?per_page=100')
     owned = [rule for rule in rulesets if rule['name'] == policy['public_ruleset']['name']
              and rule.get('source_type') == 'Repository' and rule.get('source') == REPOSITORY]
@@ -100,6 +118,8 @@ def apply_public_controls(api, policy):
         raise RuntimeError('Multiple managed rulesets found; resolve manually')
     if api(f'/commits/{branch}')['sha'] != sha:
         raise RuntimeError('Default branch changed during preflight; retry after CI completes')
+    if api('').get('private') is not False:
+        raise RuntimeError('Repository is no longer public; refusing public controls')
     # Create/update only our named ruleset. Other repository and org rules remain intact.
     if owned:
         api(f'/rulesets/{owned[0]["id"]}', 'PUT', policy['public_ruleset'])
@@ -222,7 +242,7 @@ def publication_github_audit(api):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', nargs='?', default='audit',
-                        choices=['audit', 'apply-baseline', 'apply-public-controls', 'publication-github-audit'])
+                        choices=['audit', 'apply-baseline', 'apply-public-controls', 'apply-staged-public-controls', 'publication-github-audit'])
     parser.add_argument('--public', action='store_true', help='Audit staged public-only controls too')
     args = parser.parse_args()
     try:
@@ -231,8 +251,10 @@ def main():
             apply_baseline(gh_api, policy)
         elif args.command == 'apply-public-controls':
             apply_public_controls(gh_api, policy)
+        elif args.command == 'apply-staged-public-controls':
+            apply_staged_public_controls(gh_api, policy)
         report = (publication_github_audit(gh_api) if args.command == 'publication-github-audit'
-                  else audit(gh_api, policy, public=args.public or args.command == 'apply-public-controls'))
+                  else audit(gh_api, policy, public=args.public or args.command in ('apply-public-controls', 'apply-staged-public-controls')))
         print(json.dumps(report, indent=2))
         return 0 if report['ok'] else 1
     except (RuntimeError, OSError, ValueError, KeyError) as error:
