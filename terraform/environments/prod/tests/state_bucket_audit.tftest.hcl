@@ -74,7 +74,7 @@ run "production_state_audit_is_locked_and_covers_access_and_changes" {
 
   plan_options {
     target = [
-      google_project_service.state_bucket_audit,
+      data.google_project_service.state_bucket_audit,
       google_logging_project_bucket_config.state_bucket_audit,
       google_logging_project_sink.state_bucket_audit,
       google_logging_metric.state_bucket_unexpected_access,

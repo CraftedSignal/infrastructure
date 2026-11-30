@@ -64,11 +64,12 @@ locals {
   EOT
 }
 
-resource "google_project_service" "state_bucket_audit" {
-  for_each           = toset(["logging.googleapis.com", "monitoring.googleapis.com"])
-  project            = var.project_id
-  service            = each.value
-  disable_on_destroy = false
+# The shared root owns the production project and its enabled APIs. Read those
+# services here instead of managing the same API from two Terraform states.
+data "google_project_service" "state_bucket_audit" {
+  for_each = toset(["logging.googleapis.com", "monitoring.googleapis.com"])
+  project  = var.project_id
+  service  = each.value
 }
 
 resource "google_logging_project_bucket_config" "state_bucket_audit" {
@@ -79,7 +80,7 @@ resource "google_logging_project_bucket_config" "state_bucket_audit" {
   retention_days = 365
   locked         = true
 
-  depends_on = [google_project_service.state_bucket_audit]
+  depends_on = [data.google_project_service.state_bucket_audit]
 
   lifecycle {
     prevent_destroy = true
