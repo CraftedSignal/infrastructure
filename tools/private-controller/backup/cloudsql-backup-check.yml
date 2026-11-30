@@ -1,0 +1,67 @@
+# REVIEW TEMPLATE: copy to .github/workflows/ in the private controller only.
+# This job is deliberately disabled, and the identity pins deliberately invalid.
+name: Cloud SQL backup freshness
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloudsql-backup-freshness
+  cancel-in-progress: false
+jobs:
+  check-production-backups:
+    if: ${{ github.repository_id == '0' }} # Impossible ID; replace only after activation prerequisites are satisfied.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: backup-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+      - name: Verify private controller identity
+        run: python3 controller/tools/private-controller/backup/verify_controller.py 0 0 # Replace with literal repository ID and owner ID.
+      - name: Verify infrastructure source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api repos/CraftedSignal/infrastructure/branches/main --jq .commit.sha)
+          verified=$(python3 controller/tools/private-controller/verify_source.py "$sha")
+          [[ "$verified" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$verified" >> "$GITHUB_OUTPUT"
+      - name: Checkout verified infrastructure source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: CraftedSignal/infrastructure
+          ref: ${{ steps.source.outputs.sha }}
+          path: infrastructure
+          persist-credentials: false
+      - name: Confirm checkout SHA
+        env:
+          VERIFIED_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git -C infrastructure rev-parse HEAD)" == "$VERIFIED_SHA" ]]
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: sa-cloudsql-backup-checker@${{ secrets.GCP_PROJECT_ID_PROD }}.iam.gserviceaccount.com
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+      - name: Check and record automated backup freshness
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          CHECKER_PATH: ${{ github.workspace }}/infrastructure/.github/scripts/check-cloudsql-backup-age.py
+        run: bash controller/tools/private-controller/backup/check_backup.sh
