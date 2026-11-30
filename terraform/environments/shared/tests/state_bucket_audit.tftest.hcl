@@ -78,6 +78,14 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
 
   assert {
     condition = alltrue([
+      strcontains(google_logging_metric.state_bucket_non_terraform_access.filter, "AND NOT protoPayload.methodName=\"storage.buckets.get\""),
+      !strcontains(google_logging_project_sink.state_bucket_audit.filter, "AND NOT protoPayload.methodName=\"storage.buckets.get\""),
+    ])
+    error_message = "Bucket metadata reads must not page, and their audit records must remain in the sink."
+  }
+
+  assert {
+    condition = alltrue([
       google_monitoring_alert_policy.state_bucket_non_terraform_access.enabled,
       google_monitoring_alert_policy.state_bucket_security_changes.enabled,
       toset(google_monitoring_alert_policy.state_bucket_non_terraform_access.notification_channels) == toset([google_monitoring_notification_channel.billing_email.name]),

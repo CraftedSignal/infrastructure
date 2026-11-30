@@ -69,9 +69,12 @@ locals {
     OR (${local.terraform_state_audit_config_changes_filter})
   EOT
 
+  # Bucket metadata lookups do not read state objects. Keep them in the audit
+  # sink; exclude only this method from the page. NOT retains missing methods.
   terraform_state_non_terraform_access_metric_filter = <<-EOT
     resource.type="gcs_bucket"
     AND log_id("cloudaudit.googleapis.com/data_access")
+    AND NOT protoPayload.methodName="storage.buckets.get"
     AND (${local.terraform_state_non_terraform_access_filter})
   EOT
 

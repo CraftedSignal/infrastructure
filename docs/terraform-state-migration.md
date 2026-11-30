@@ -32,8 +32,10 @@ go to its configured Slack channel:
 
 - **Unexpected Terraform state bucket access** fires for Data Access by a
   principal other than the exact Terraform service account expected for that
-  bucket. The old bucket stops allowing either Terraform identity as each state
-  root migrates.
+  bucket, except `storage.buckets.get` metadata lookups. Those lookups remain in
+  the audit sink; unexpected object reads, writes, listing and other Data Access
+  operations still alert. The old bucket stops allowing either Terraform
+  identity as each state root migrates.
 - **Terraform state bucket or Storage Admin security changed** fires for bucket
   creation/configuration/deletion and IAM-policy changes, and project IAM
   changes to any `roles/storage.*` grant, the legacy production state roles, or
@@ -112,8 +114,8 @@ must be run in this order:
    exact `WRITER_IDENTITY`. Run a shared plan and authorized apply; Terraform
    grants that identity only `roles/logging.bucketWriter` in the shared project
    and adds the matching VPC-SC Logging write ingress. Then trigger a
-   non-Terraform read against an empty state bucket and make a harmless
-   temporary bucket-label change. Confirm the shared unexpected-access and
+   non-Terraform object-list operation against an empty state bucket and make a
+   harmless temporary bucket-label change. Confirm the shared unexpected-access and
    security-change alerts arrive and the organization sink contains both
    projects' events. Only then set
    `STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED=true`.
