@@ -1,0 +1,34 @@
+resource.type="k8s_container"
+AND resource.labels.namespace_name="ti-bot"
+AND resource.labels.container_name="ti-bot"
+AND (
+  jsonPayload.msg=(
+    "retaining ungrounded item for retry"
+    OR "quarantined ungrounded brief"
+    OR "quarantining repeated grounding finding"
+    OR "holding unsupported discovery claim"
+    OR "brief held for editorial review"
+    OR "canonical rebuild held for editorial correction review"
+    OR "roundup held for editorial review"
+    OR "campaign held for editorial review"
+    OR "merged brief held for editorial review"
+    OR "merge candidate held for editorial review"
+  )
+  OR (
+    jsonPayload.msg="pipeline error"
+    AND jsonPayload.error=~"^((update )?merge assessment unavailable; retaining source for retry: merge relevance unavailable: incoming claims unsupported:|claim evidence unsupported:)"
+  )
+  OR (
+    jsonPayload.msg=(
+      "merge assessment unavailable; retaining source for retry"
+      OR "update merge assessment unavailable; retaining source for retry"
+      OR "roundup merge assessment unavailable; retaining source for retry"
+      OR "campaign merge assessment unavailable; retaining source for retry"
+    )
+    AND jsonPayload.error=~"^merge relevance unavailable: incoming claims unsupported:"
+  )
+  OR (
+    jsonPayload.msg="vendor advisory enrichment failed; continuing with available evidence"
+    AND jsonPayload.error="source article refresh did not return complete text"
+  )
+)

@@ -1,0 +1,47 @@
+{
+  "config_sha256": "3eb267aa70e98922b4fcafc441cb611fd42280e8e983e63159daad596b8d0fb3",
+  "image": {
+    "digest": "sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
+    "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
+  },
+  "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
+  "schema_version": 3,
+  "source": {
+    "repository": "CraftedSignal/threat-bot",
+    "sha": "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+  },
+  "status": "desired-manifest",
+  "upstream": {
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
+    "image_digest": "sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
+    "platform": "linux/amd64",
+    "repository": "CraftedSignal/threat-bot",
+    "revision": "d0db653f1b39b620dacdc968024f83db08b5c4ed",
+    "schema_version": 1,
+    "version": "v0.2.9",
+    "workflow": ".github/workflows/release.yml"
+  },
+  "validator": {
+    "evidence": {
+      "image-attestation.json": "38ad3999d42732640e379ca3329c47d830dcab00e541f22157d8c431cfb9550f",
+      "image-digest.txt": "8c16142854b3d80b07545facc76bc20a213043c4a4a02ac8e6917c201f7d8f08",
+      "inspection.json": "d460e9aa4827208b5d77e76f71e6b1e3d3047c8bbe54e71d34f325abe58e4f15",
+      "mirror-inspection.json": "0431157441a47d6b7bfcf0887316053b248d284994b6bc26b94f935e3e4f095b",
+      "offline-config.txt": "dc2e4236f3ad74e54760a7b0676b0691aa87932a45492a20feac2dd61557e5fb",
+      "offline-version.txt": "904c6ec5a193212fad29d2787a5b3afa6a9d19c11e34faea11aa4abcd79d7fe4",
+      "operator-identity.json": "1d7e43d68f4637aa0f0386ce043e93fbc40bb6a5d97e966b3d6c9b5d4806fddf",
+      "release-record-attestation.json": "48ac487d111c8f56723b42993e57d9e1965054d43c172c6ae6a7cc3d4cbfe358",
+      "release-record.json": "1a6db6b3841e11baa29678389040481c5a6efd7c51b2735c6a467f94abe3ec72",
+      "source-proof.json": "035d26b9eeaab7cd86d1c834ce99f97fe71b0fc46a9427f6e150fb523f3698df",
+      "tool-versions.json": "bfb01a42442c94ba3218be34661873820e3db666e77c7898836e823abd0e2584",
+      "trivy-full.json": "3fe24e9fe4f0bce140c7ec8213cd3de6367f60c4c0cbfd168196ac1d05d4b46c",
+      "trivy-policy.json": "fbbac5a8a90f932509b0b084c09be4752608c8837dbc2d5bc60d43d6c24510b1"
+    },
+    "kind": "local-operator",
+    "principal_kind": "user",
+    "principal_sha256": "d6fc925f95590d6706411f814ee1a14a28eaf6197ce5d236cc7044f6145eb9de",
+    "repository": "CraftedSignal/infrastructure",
+    "sha": "e007aeae4e57a9be7ddc7fce919ed362d4704369",
+    "validated_at": "2026-11-29T10:34:19Z"
+  }
+}

@@ -1,0 +1,185 @@
+name: Deploy KMS Version Cleanup
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-changes
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  AR_REGISTRY: europe-west1-docker.pkg.dev
+  AR_IMAGE: craftedsignal-shared/craftedsignal/kms-version-cleanup
+  REGION: europe-west1
+
+jobs:
+  build:
+    name: Build and scan image
+    if: ${{ github.event.repository.private == true && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.publish-image.outputs.image-digest }}
+    steps:
+      - name: Checkout infrastructure source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: tools/kms-version-cleanup/go.mod
+          cache-dependency-path: tools/kms-version-cleanup/go.sum
+
+      - name: Test and build Linux binary
+        working-directory: tools/kms-version-cleanup
+        env:
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          go test ./...
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-w -s' -o kms-version-cleanup .
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Login to Artifact Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.AR_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build local image for scanning
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: tools/kms-version-cleanup
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/CraftedSignal/infrastructure
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Scan and publish the immutable local image
+        id: publish-image
+        uses: ./.github/actions/publish-image
+        with:
+          source-image: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          target-image: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          report-name: trivy-kms-version-cleanup-${{ github.run_id }}
+
+  deploy:
+    name: Pin and deploy to production
+    needs: build
+    if: ${{ github.event.repository.private == true && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout infrastructure main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_PROD }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+
+      - name: Pin image digest in infrastructure
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          SOURCE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path('terraform/environments/prod/kms_version_cleanup.tf')
+          source = path.read_text()
+          image = f"europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup@{os.environ['DIGEST']}"
+          updated, count = re.subn(r'image\s*=\s*"europe-west1-docker\.pkg\.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup@sha256:[0-9a-f]{64}"', f'image                 = "{image}"', source)
+          if count != 1:
+              raise SystemExit(f'expected one KMS image pin, found {count}')
+          path.write_text(updated)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add terraform/environments/prod/kms_version_cleanup.tf
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(kms): pin cleanup image ${SOURCE_SHA:0:12}"
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' pull --rebase origin main
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+          fi
+
+      - name: Update Cloud Run Job image
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+        run: |
+          set -euo pipefail
+          gcloud run jobs update kms-version-cleanup \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --image="$AR_REGISTRY/$AR_IMAGE@$DIGEST"
+
+      - name: Execute and verify a dry run
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          EXPECTED_IMAGE="$AR_REGISTRY/$AR_IMAGE@$DIGEST"
+          ACTUAL_IMAGE="$(gcloud run jobs describe kms-version-cleanup --project="$PROJECT_ID" --region="$REGION" --format='value(spec.template.spec.template.spec.containers[0].image)')"
+          test "$ACTUAL_IMAGE" = "$EXPECTED_IMAGE"
+          gcloud run jobs execute kms-version-cleanup \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --update-env-vars=DRY_RUN=true \
+            --wait
+          EXECUTION="$(gcloud run jobs executions list --job=kms-version-cleanup --project="$PROJECT_ID" --region="$REGION" --limit=1 --sort-by='~metadata.creationTimestamp' --format='value(metadata.name)')"
+          STATUS="$(gcloud run jobs executions describe "$EXECUTION" --project="$PROJECT_ID" --region="$REGION" --format='value(status.conditions[0].status)')"
+          test "$STATUS" = True
+          ERRORS="$(gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"kms-version-cleanup\" AND labels.\"run.googleapis.com/execution_name\"=\"$EXECUTION\" AND severity>=ERROR" --project="$PROJECT_ID" --limit=20 --format='value(jsonPayload.error)')"
+          if grep -Eqi 'failed to load system roots|ca-certificates\.crt: permission denied' <<<"$ERRORS"; then
+            echo '::error::KMS cleanup dry run still cannot read the CA bundle.'
+            exit 1
+          fi
+          {
+            echo '## KMS Version Cleanup Deployment'
+            echo "- Source: CraftedSignal/infrastructure@$GITHUB_SHA"
+            printf -- '- Image: %s\n' "$EXPECTED_IMAGE"
+            printf -- '- Dry-run execution: %s (completed successfully)\n' "$EXECUTION"
+          } >> "$GITHUB_STEP_SUMMARY"

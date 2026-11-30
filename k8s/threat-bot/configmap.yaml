@@ -1,0 +1,413 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ti-bot-config
+  namespace: ti-bot
+  labels:
+    app.kubernetes.io/name: ti-bot
+data:
+  config.yaml: |
+    db:
+      path: /app/data/data.db
+
+    llm:
+      provider: vertexai
+      model: gemini-3.1-flash-lite
+      project: craftedsignal-prod
+      location: eu
+      batch:
+        enabled: true
+        bucket: craftedsignal-prod-ti-bot-batch
+        poll_interval: 30s
+        max_wait: 15m
+
+    github:
+      app_id: 2898077
+      installation_id: 111055407
+      private_key_path: /app/secrets/github-app-key.pem
+
+    publish:
+      cache_dir: /app/cache/publisher
+      repo_slug: CraftedSignal/threat-feed
+      site_url: https://feed.craftedsignal.io
+      branch: main
+      author_name: threat-bot
+      author_email: threat-bot@users.noreply.github.com
+      feed_public_key: "b66bb907fac442dc7a58f16f69efb96b27e6d657d6985f04666371324c17afe0"
+
+    sources:
+      # Broad, author-agnostic social discovery. Downstream publication still
+      # requires a complete claim assessment at the `likely` gate.
+      bluesky_discovery:
+        enabled: true
+        endpoint: "wss://jetstream2.us-east.bsky.network/subscribe"
+        candidate_cap: 100
+        read_window: 20s
+        poll_interval: 1m
+      mastodon_discovery:
+        enabled: true
+        instances: ["https://infosec.exchange"]
+        tags: ["cve", "infosec", "vulnerability", "exploit", "0day", "malware"]
+        candidate_cap: 100
+        poll_interval: 1m
+      # One Brave API request per poll. Hourly polling consumes at most 744
+      # scheduled requests in a 31-day month, leaving 256 of the 1,000-request
+      # allowance for restarts and explicit validation.
+      public_web_social_search:
+        enabled: true
+        provider: brave
+        endpoint: "https://api.search.brave.com/res/v1/web/search"
+        api_key_env: BRAVE_SEARCH_API_KEY
+        limit: 20
+        response_limit: 262144
+        poll_interval: 1h
+        query_groups: [["CVE", "0day", "vulnerability"], ["exploit", "proof of concept", "security advisory"]]
+      sigma_hq:
+        enabled: true
+        poll_interval: 1h
+      elastic:
+        enabled: true
+        poll_interval: 6h
+      splunk_escu:
+        enabled: true
+        poll_interval: 6h
+      cisa:
+        enabled: true
+        poll_interval: 1h
+      dfir_report:
+        enabled: true
+        poll_interval: 6h
+      # Paused 2026-11-05: once its timestamps parsed, abuse.ch made a public
+      # brief per malware family per day (40 in its first 15 minutes, ~60-90
+      # a day). Re-enable once the shape of abuse.ch briefs is decided.
+      abuse_ch:
+        enabled: false
+        poll_interval: 4h
+      # Reddit retired its public subreddit RSS feeds on 2026-11-13. Its
+      # unauthenticated replacement endpoints are blocked from production
+      # egress; keep these paused until an authorized, supported integration
+      # is available rather than polling dead endpoints every two hours.
+      reddit_netsec:
+        enabled: false
+        poll_interval: 2h
+      reddit_blueteamsec:
+        enabled: false
+        poll_interval: 2h
+      reddit_cybersecurity:
+        enabled: false
+        poll_interval: 2h
+      isc_stormcast:
+        enabled: true
+        poll_interval: 6h
+      cisa_kev:
+        enabled: true
+        poll_interval: 6h
+      ccb_belgium:
+        enabled: true
+        poll_interval: 6h
+      circl_misp:
+        enabled: true
+        poll_interval: 4h
+      risky_biz:
+        enabled: true
+        poll_interval: 6h
+      risky_biz_bulletin:
+        enabled: true
+        poll_interval: 6h
+      # Structured incident timelines and source links. Corroboration-only in
+      # threat-bot: it cannot create a brief without an existing canonical match.
+      pwn_watch:
+        enabled: true
+        poll_interval: 1h
+      # Vendor threat research blogs
+      talos:
+        enabled: true
+        poll_interval: 6h
+      mandiant:
+        enabled: true
+        poll_interval: 6h
+      unit42:
+        enabled: true
+        poll_interval: 6h
+      socradar:
+        enabled: true
+        poll_interval: 6h
+      microsoft_threat_intel:
+        enabled: true
+        poll_interval: 6h
+      sophos_xops:
+        enabled: true
+        poll_interval: 6h
+      huntress:
+        enabled: true
+        poll_interval: 6h
+      arctic_wolf:
+        enabled: true
+        poll_interval: 6h
+      checkpoint:
+        # Disabled 2026-06-18: research.checkpoint.com/feed/ is behind
+        # Cloudflare Bot Management which serves a JS challenge (HTML) even to
+        # the browser UA, so gofeed reports "Failed to detect feed type" every
+        # poll. Re-enable if a headless-browser fetch path is added.
+        enabled: false
+        poll_interval: 6h
+      crowdstrike:
+        enabled: true
+        poll_interval: 6h
+      eset:
+        enabled: true
+        poll_interval: 6h
+      volexity:
+        enabled: true
+        poll_interval: 6h
+      wiz:
+        enabled: true
+        poll_interval: 6h
+      the_hacker_news:
+        enabled: true
+        poll_interval: 1h
+      dark_reading:
+        enabled: true
+        poll_interval: 1h
+      # Breach / incident reporting — corporate disclosures, leaked
+      # databases, ransomware campaigns. Polls every 2h since these
+      # update slower than vuln advisories and the LLM extraction is
+      # heavier per item.
+      databreaches:
+        # Disabled 2026-10-23: the canonical feed returns 404, alternate
+        # WordPress feed URLs are blocked by Cloudflare, and the legacy
+        # FeedBurner mirror has not updated since 2026-10-07.
+        enabled: false
+        poll_interval: 2h
+      hackread:
+        enabled: true
+        poll_interval: 2h
+      ransomware_live:
+        enabled: true
+        poll_interval: 2h
+      databreachtoday:
+        # Disabled 2026-04-30: their RSS feed at
+        # https://www.databreachtoday.com/feed returns content the
+        # gofeed parser can't classify ("Failed to detect feed type")
+        # and the scraper errors every poll cycle. Re-enable once they
+        # fix the feed.
+        enabled: false
+        poll_interval: 2h
+      krebs_breaches:
+        enabled: true
+        poll_interval: 6h
+      # Long-form security commentary and research analysis. Slower
+      # cadence: these update daily-ish at most.
+      schneier:
+        enabled: true
+        poll_interval: 6h
+      securelist:
+        enabled: true
+        poll_interval: 6h
+      # Open-source vuln disclosures (kernel, glibc, OpenSSL etc).
+      # Posts are public mailing-list emails; high-signal once the
+      # quality gate runs.
+      oss_security:
+        enabled: true
+        poll_interval: 2h
+      watchtowr:
+        enabled: true
+        poll_interval: 1h
+      mozilla_security:
+        enabled: true
+        poll_interval: 2h
+      ars_security:
+        enabled: true
+        poll_interval: 1h
+      # Mastodon's #cve tag — replaces the X scraping path we lost.
+      # Active CVE researchers cross-post here.
+      infosec_exchange_cve:
+        enabled: true
+        poll_interval: 1h
+      # National CERTs
+      ncsc_uk:
+        enabled: true
+        poll_interval: 6h
+      ncsc_nl:
+        enabled: true
+        poll_interval: 1h
+      anssi:
+        enabled: true
+        poll_interval: 6h
+      bsi:
+        enabled: true
+        poll_interval: 6h
+      cert_eu:
+        enabled: true
+        poll_interval: 6h
+      jpcert:
+        enabled: true
+        poll_interval: 12h
+      # Broad cybersecurity news — fast tier so day-0 stories don't lag.
+      # Disabled: Cloudflare answers every poll from the GKE egress IP with
+      # 403 (no new item since 2026-06-02), while the same request from other
+      # networks gets the feed. Re-enable if the block is lifted or an
+      # alternate egress path is added.
+      bleepingcomputer:
+        enabled: false
+        poll_interval: 1h
+      therecord:
+        enabled: true
+        poll_interval: 1h
+      securityweek:
+        enabled: true
+        poll_interval: 1h
+      # Vulnerability intelligence
+      nvd:
+        enabled: true
+        poll_interval: 2h
+      ghsa:
+        enabled: true
+        poll_interval: 6h
+      # Vendor PSIRT advisory feeds
+      msrc:
+        enabled: true
+        poll_interval: 6h
+      cisco_psirt:
+        enabled: true
+        poll_interval: 6h
+      palo_alto_networks:
+        enabled: true
+        poll_interval: 6h
+      # Supply chain and vulnerability research
+      sonatype:
+        enabled: true
+        poll_interval: 6h
+      google_project_zero:
+        enabled: true
+        poll_interval: 12h
+      # Threat intelligence — campaign analysis and malware research (Tier 1)
+      sentinel_labs:
+        enabled: true
+        poll_interval: 6h
+      # Threat intelligence — Tier 2 enrichment sources
+      bitdefender:
+        enabled: true
+        poll_interval: 6h
+      fortiguard:
+        enabled: true
+        poll_interval: 6h
+      proofpoint:
+        enabled: true
+        poll_interval: 6h
+      rapid7:
+        enabled: true
+        poll_interval: 6h
+      red_canary:
+        enabled: true
+        poll_interval: 6h
+      recorded_future:
+        enabled: true
+        poll_interval: 12h
+      flashpoint:
+        enabled: true
+        poll_interval: 12h
+      intel471:
+        enabled: true
+        poll_interval: 12h
+      greynoise:
+        enabled: true
+        poll_interval: 6h
+      cofense:
+        enabled: true
+        poll_interval: 6h
+      any_run:
+        enabled: true
+        poll_interval: 6h
+      # Disabled: Qualys' Cloudflare returned 403 to earlier automated feed polls
+      # from any network (26 of 27 polls failed 2026-10-11..17, no new item
+      # since 2026-09-29). Re-enable if Qualys allows the bot or the source
+      # moves to another fetch path.
+      qualys_threat_research:
+        enabled: false
+        poll_interval: 12h
+      malware_traffic_analysis:
+        enabled: true
+        poll_interval: 24h
+      objective_see:
+        enabled: true
+        poll_interval: 24h
+      attackiq:
+        enabled: true
+        poll_interval: 12h
+      # Government / CERT — threat advisories and attribution reports
+      fbi_cyber:
+        enabled: true
+        poll_interval: 12h
+      cccs:
+        enabled: true
+        poll_interval: 12h
+      acsc:
+        # Disabled 2026-06-18: https://www.cyber.gov.au/rss/alerts returns
+        # HTTP/2 INTERNAL_ERROR / times out from our GKE egress on every poll
+        # (likely geo/Cloudflare restriction on non-AU cloud IPs). Re-enable
+        # behind an AU egress path if ACSC coverage is needed.
+        enabled: false
+        poll_interval: 12h
+      ms_isac:
+        enabled: true
+        poll_interval: 12h
+      # Independent research
+      google_tag:
+        # Disabled 2026-06-18: blog.google/threat-analysis-group/rss/ returns
+        # 404 (Google retired the TAG label RSS; blog.google is a JS app with
+        # no real feed). Re-enable if Google publishes a replacement feed.
+        enabled: false
+        poll_interval: 12h
+      # Exploit tracking — public PoC and exploit databases
+      exploit_db:
+        enabled: true
+        poll_interval: 1h
+      sploitus:
+        enabled: true
+        poll_interval: 1h
+      # Detection-focused research
+      socprime:
+        enabled: true
+        poll_interval: 6h
+
+    notifier:
+      # Threat Bot dispatches L3 update events (KEV flip, active exploitation,
+      # severity → critical) directly to feed-notifier so subscribers
+      # who opt into "Updates" get notified outside the Site Deploy path.
+      # Token is mounted via env NOTIFIER_DISPATCH_TOKEN — keep it out of
+      # the configmap so the value never lands in a non-secret object.
+      url: "https://notify.craftedsignal.io"
+      cooldown: 6h
+
+    monitoring:
+      public_feed_url: "https://feed.craftedsignal.io/feed.xml"
+      public_feed_publish_grace: 45m
+      public_feed_check_interval: 15m
+
+    pipeline:
+      quality_threshold: 3.0
+      auto_publish: true
+      # One repair/recheck retry after the initial grounding attempt. An
+      # unresolved brief stays unpublished in quarantine for human review.
+      max_grounding_attempts: 2
+      # Measured low-yield sources only. The score is deterministic and runs
+      # before the quality LLM: Sigma=4, CVE=3, active exploitation/IOC=2, and
+      # an explicit campaign/malware/breach signal=1. Authoritative sources not
+      # listed here retain their current behavior.
+      source_signal_thresholds:
+        crowdstrike: 1
+        hackread: 2
+      # After two successful polls with no unseen items, double the interval
+      # up to this ceiling. Any new item resets immediately to the base cadence.
+      adaptive_polling:
+        crowdstrike: 12h
+        hackread: 24h
+      # Near-duplicate brief consolidation (dedup work 2026-07). Enabled per request.
+      roundup_consolidation: true   # fold a vendor's monthly CVEs (Patch Tuesday, Apple, Adobe…) into one roundup; KEV/0-days stay standalone
+      campaign_consolidation: true  # fold ClickFix / Shai-Hulud sightings into one umbrella brief
+      # Bumped from the 3-day code default to 14 days. Catches CISA-KEV
+      # adds older than the 3-day window on first poll for newly-added
+      # sources, plus gives a week of headroom for any source that
+      # silently drops items between polls.
+      initial_lookback: 336h

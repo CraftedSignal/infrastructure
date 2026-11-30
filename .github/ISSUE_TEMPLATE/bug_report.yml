@@ -1,0 +1,26 @@
+name: Bug report
+description: Describe the issue using synthetic data. Keep production details private.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, Terraform state or plan files, personal data, production logs, or unpatched security vulnerabilities. Use SECURITY.md for private security reports.
+  - type: input
+    id: commit
+    attributes:
+      label: Affected commit
+      description: Which commit or release did you inspect?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Observed and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Use synthetic values. Describe local checks without accessing CraftedSignal infrastructure.
+    validations:
+      required: true

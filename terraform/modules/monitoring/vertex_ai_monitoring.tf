@@ -1,0 +1,288 @@
+locals {
+  vertex_publisher_invocations_filter = <<-EOT
+    resource.type="aiplatform.googleapis.com/PublisherModel"
+    AND metric.type="aiplatform.googleapis.com/publisher/online_serving/model_invocation_count"
+  EOT
+
+  vertex_publisher_errors_filter = <<-EOT
+    ${local.vertex_publisher_invocations_filter}
+    AND metric.labels.response_code=monitoring.regex.full_match("4..|5..")
+  EOT
+}
+
+resource "google_monitoring_alert_policy" "vertex_ai_request_errors" {
+  project      = var.project_id
+  display_name = "Vertex AI publisher model request errors (${var.environment})"
+  severity     = "WARNING"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "Any non-429 4xx or 5xx model response in 5 minutes"
+
+    condition_threshold {
+      filter          = "${local.vertex_publisher_errors_filter} AND metric.labels.response_code!=\"429\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    auto_close           = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Vertex AI foundation-model invocations returned a non-429 HTTP 4xx/5xx response. Inspect the model invocation and response_code labels in Cloud Monitoring; use the Vertex AI Model observability dashboard to distinguish invalid requests, capacity errors, and service failures. HTTP 429 responses have a separate throttling alert."
+  }
+}
+
+resource "google_monitoring_alert_policy" "vertex_ai_throttling" {
+  project      = var.project_id
+  display_name = "Vertex AI publisher model throttling (${var.environment})"
+  severity     = "WARNING"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "HTTP 429 model responses in 5 minutes"
+
+    condition_threshold {
+      filter          = "${local.vertex_publisher_invocations_filter} AND metric.labels.response_code=\"429\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    auto_close           = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Vertex AI returned HTTP 429 responses. Check model and project quotas, the model's regional availability, and request concurrency; apply client backoff and review Vertex AI Model observability. A single event is warning-level; sustained quota pressure should be investigated."
+  }
+}
+
+resource "google_monitoring_alert_policy" "vertex_ai_latency" {
+  project      = var.project_id
+  display_name = "Vertex AI publisher model p95 latency (${var.environment})"
+  severity     = "WARNING"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "Total model invocation p95 exceeds 60 seconds for 5 minutes"
+
+    condition_threshold {
+      filter          = <<-EOT
+        resource.type="aiplatform.googleapis.com/PublisherModel"
+        AND metric.type="aiplatform.googleapis.com/publisher/online_serving/model_invocation_latencies"
+        AND metric.labels.latency_type="total"
+      EOT
+      comparison      = "COMPARISON_GT"
+      threshold_value = 60000
+      duration        = "300s"
+
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_PERCENTILE_95"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    auto_close           = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Vertex AI publisher-model total invocation p95 latency exceeded 60 seconds. Check model, location, request type, and recent provider incidents in Cloud Monitoring and the Vertex AI Model observability dashboard."
+  }
+}
+
+resource "google_monitoring_dashboard" "vertex_ai" {
+  project = var.project_id
+
+  dashboard_json = jsonencode({
+    displayName = "Vertex AI Model Observability — ${var.environment}"
+    mosaicLayout = {
+      columns = 12
+      tiles = [
+        {
+          width  = 6
+          height = 4
+          widget = {
+            title = "Publisher model invocation rate"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = local.vertex_publisher_invocations_filter
+                    aggregation = {
+                      alignmentPeriod    = "300s"
+                      perSeriesAligner   = "ALIGN_RATE"
+                      crossSeriesReducer = "REDUCE_SUM"
+                    }
+                  }
+                }
+                plotType   = "LINE"
+                targetAxis = "Y1"
+              }]
+              yAxis = { label = "invocations/s", scale = "LINEAR" }
+            }
+          }
+        },
+        {
+          width  = 6
+          height = 4
+          xPos   = 6
+          widget = {
+            title = "Publisher model total invocation p95 latency"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = "resource.type=\"aiplatform.googleapis.com/PublisherModel\" AND metric.type=\"aiplatform.googleapis.com/publisher/online_serving/model_invocation_latencies\" AND metric.labels.latency_type=\"total\""
+                    aggregation = {
+                      alignmentPeriod    = "300s"
+                      perSeriesAligner   = "ALIGN_PERCENTILE_95"
+                      crossSeriesReducer = "REDUCE_MAX"
+                    }
+                  }
+                }
+                plotType   = "LINE"
+                targetAxis = "Y1"
+              }]
+              yAxis = { label = "milliseconds", scale = "LINEAR" }
+            }
+          }
+        },
+        {
+          width  = 6
+          height = 4
+          yPos   = 4
+          widget = {
+            title = "Publisher model 4xx/5xx invocation rate"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = local.vertex_publisher_errors_filter
+                    aggregation = {
+                      alignmentPeriod    = "300s"
+                      perSeriesAligner   = "ALIGN_RATE"
+                      crossSeriesReducer = "REDUCE_SUM"
+                    }
+                  }
+                }
+                plotType   = "LINE"
+                targetAxis = "Y1"
+              }]
+              yAxis = { label = "errors/s", scale = "LINEAR" }
+            }
+          }
+        },
+        {
+          width  = 6
+          height = 4
+          xPos   = 6
+          yPos   = 4
+          widget = {
+            title = "Publisher model token throughput by type"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = "resource.type=\"aiplatform.googleapis.com/PublisherModel\" AND metric.type=\"aiplatform.googleapis.com/publisher/online_serving/token_count\""
+                    aggregation = {
+                      alignmentPeriod    = "300s"
+                      perSeriesAligner   = "ALIGN_RATE"
+                      crossSeriesReducer = "REDUCE_SUM"
+                      groupByFields      = ["metric.label.type"]
+                    }
+                  }
+                }
+                plotType   = "LINE"
+                targetAxis = "Y1"
+              }]
+              yAxis = { label = "tokens/s", scale = "LINEAR" }
+            }
+          }
+        }
+      ]
+    }
+  })
+}
+
+resource "google_monitoring_alert_policy" "ti_bot_batch_job_failures" {
+  project      = var.project_id
+  display_name = "TI-Bot Vertex AI batch job failure or timeout (${var.environment})"
+  severity     = "WARNING"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "Batch job failed, expired, or exceeded its wait limit"
+
+    condition_matched_log {
+      filter = <<-EOT
+        resource.type="k8s_container"
+        AND resource.labels.namespace_name="ti-bot"
+        AND resource.labels.container_name="ti-bot"
+        AND (
+          (
+            jsonPayload.msg="batch job cancelled"
+            AND (severity>=WARNING OR jsonPayload.level="WARN")
+          )
+          OR (
+            (severity>=ERROR OR jsonPayload.level="ERROR")
+            AND jsonPayload.error=~"batch job"
+          )
+        )
+      EOT
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      A Threat Bot Vertex AI batch prediction job failed or was cancelled after
+      its configured wait limit. Inspect the matching log entry for the job
+      name, state, and error details.
+
+      Inspect the matching TI-Bot log entry and Vertex AI batch job in the
+      configured EU location. Successful and expected shutdown cancellations
+      are not included.
+    EOT
+  }
+}

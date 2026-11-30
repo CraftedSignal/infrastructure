@@ -1,0 +1,41 @@
+name: Sync Versions
+
+# Keeps workflow-tool version pins in lockstep with the Dependabot-tracked
+# Dockerfiles under .github/docker/. Runtime images are updated directly in
+# their Kubernetes/Helm source directories by Dependabot.
+# Every PR, including Dependabot, validates drift with a read-only token.
+# Maintainers commit any propagated pin changes after reviewing the update.
+
+on:
+  pull_request:
+    paths:
+      - '.github/docker/**'
+      - '.github/workflows/deploy-app.yml'
+      - '.github/workflows/deploy-infra.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: ${{ github.event.repository.private == true && (true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Sync versions from tracking Dockerfiles
+        run: .github/scripts/sync-versions.sh
+
+      - name: Fail on drift
+        run: |
+          if ! git diff --quiet; then
+            echo "::error::Version pins drifted from the tracking Dockerfiles under .github/docker/."
+            echo "Run .github/scripts/sync-versions.sh and commit the result."
+            git --no-pager diff
+            exit 1
+          fi

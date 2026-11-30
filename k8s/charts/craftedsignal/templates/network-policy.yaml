@@ -1,0 +1,252 @@
+{{- if .Values.networkPolicy.enabled }}
+---
+# Isolate every pod in the namespace, including new or unlabeled workloads.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-deny-all
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+# Allow traffic from ingress controller to app
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-allow-ingress
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "craftedsignal.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Allow from ingress controller namespace
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressPodSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.containerPorts.http }}
+    {{- range .Values.networkPolicy.additionalIngressNamespaces }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.containerPorts.http }}
+    {{- end }}
+    # Allow from GCE load balancer and health checks (for GCE Ingress with NEGs)
+    - from:
+        - ipBlock:
+            cidr: 35.191.0.0/16
+        - ipBlock:
+            cidr: 130.211.0.0/22
+      ports:
+        - protocol: TCP
+          port: {{ .Values.containerPorts.http }}
+---
+# Allow traffic from monitoring (GMP collector) to metrics port
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-allow-monitoring
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "craftedsignal.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Allow from GMP collector namespace
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.monitoringPodSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.containerPorts.metrics }}
+---
+# Allow necessary egress traffic
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-allow-egress
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "craftedsignal.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    # NodeLocal DNSCache and the labeled kube-dns fallback only.
+    - to:
+        {{- range .Values.networkPolicy.dns.ipBlocks }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Customer integrations include public and private HTTPS endpoints. This
+    # intentionally remains broad for application/worker/migration identities.
+    - ports:
+        - protocol: TCP
+          port: 443
+    {{- if .Values.networkPolicy.cloudSql.enabled }}
+    # Allow egress to Cloud SQL: classic Postgres port plus the
+    # cloudsqlconn proxy port (used by IAM authentication).
+    {{- range .Values.networkPolicy.cloudSql.ipBlocks }}
+    - to:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.networkPolicy.cloudSql.port }}
+        - protocol: TCP
+          port: 3307
+    {{- end }}
+    # Allow egress to the GKE metadata server. Workload Identity tokens
+    # (used by cloudsqlconn for IAM auth) come from 169.254.169.254:80;
+    # gke-metadata-server intercepts 988 on the node.
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+    {{- if .Values.networkPolicy.temporal.enabled }}
+    # Allow egress to Temporal (namespace selector for in-cluster, ipBlock for external)
+    {{- if .Values.networkPolicy.temporal.namespace }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.temporal.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: temporal
+              app.kubernetes.io/instance: temporal
+              app.kubernetes.io/component: frontend
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.temporal.port }}
+    {{- else }}
+    {{- range .Values.networkPolicy.temporal.ipBlocks }}
+    - to:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.networkPolicy.temporal.port }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.networkPolicy.smtp.enabled }}
+    # Allow SMTP egress (Google Workspace SMTP Relay)
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.smtp.port }}
+    {{- end }}
+    {{- with .Values.networkPolicy.additionalEgressRules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.networkPolicy.cloudSql.enabled }}
+---
+# The checked-in vacuum-analyze Job has its own label and no runtime identity
+# labels. It needs only its Cloud SQL proxy sidecar dependencies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-allow-db-maintenance
+  labels:
+    {{- include "craftedsignal.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: vacuum-analyze
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.dns.ipBlocks }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The maintenance sidecar needs public SQL Admin API endpoints only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 988}
+    {{- range .Values.networkPolicy.cloudSql.ipBlocks }}
+    - to:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - {protocol: TCP, port: 3307}
+    {{- end }}
+{{- end }}
+{{- end }}

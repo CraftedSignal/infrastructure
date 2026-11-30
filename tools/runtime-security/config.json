@@ -1,0 +1,34 @@
+{
+  "exclude_google_managed_gke": true,
+  "cloud_run": [
+    {"project": "craftedsignal-prod", "region": "europe-west1"},
+    {"project": "craftedsignal-shared", "region": "europe-west1"}
+  ],
+  "pins": [
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/app",
+      "source": "k8s/charts/craftedsignal/release-prod.json",
+      "json_key": "image",
+      "required": true
+    },
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot",
+      "source": "k8s/threat-bot/deployment.yaml",
+      "required": true
+    },
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/feed-notifier",
+      "source": "terraform/environments/prod/main.tf",
+      "digest_marker": "feed-notifier@sha256:",
+      "required": true
+    },
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup",
+      "source": "terraform/environments/prod/kms_version_cleanup.tf"
+    },
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function",
+      "source": "terraform/environments/prod/variables.tf"
+    }
+  ]
+}
