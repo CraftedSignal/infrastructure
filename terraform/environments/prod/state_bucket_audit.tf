@@ -38,8 +38,8 @@ locals {
       OR protoPayload.metadata.policyDelta.bindingDeltas.role=~"^roles/storage[.].*"
       OR protoPayload.serviceData.policyDelta.bindingDeltas.member="serviceAccount:${local.prod_state_expected_principal}"
       OR protoPayload.metadata.policyDelta.bindingDeltas.member="serviceAccount:${local.prod_state_expected_principal}"
-      OR protoPayload.serviceData.policyDelta.auditConfigDeltas:
-      OR protoPayload.metadata.policyDelta.auditConfigDeltas:
+      OR protoPayload.serviceData.policyDelta.auditConfigDeltas:*
+      OR protoPayload.metadata.policyDelta.auditConfigDeltas:*
     )
   EOT
 

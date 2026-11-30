@@ -62,8 +62,8 @@ locals {
         OR protoPayload.metadata.policyDelta.bindingDeltas.role="projects/${var.project_id}/roles/terraformStateList"
         OR protoPayload.serviceData.policyDelta.bindingDeltas.member="serviceAccount:sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com"
         OR protoPayload.metadata.policyDelta.bindingDeltas.member="serviceAccount:sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com"
-        OR protoPayload.serviceData.policyDelta.auditConfigDeltas:
-        OR protoPayload.metadata.policyDelta.auditConfigDeltas:
+        OR protoPayload.serviceData.policyDelta.auditConfigDeltas:*
+        OR protoPayload.metadata.policyDelta.auditConfigDeltas:*
       )
     )
     OR (${local.terraform_state_audit_config_changes_filter})
@@ -113,8 +113,8 @@ locals {
       OR protoPayload.metadata.policyDelta.bindingDeltas.member="serviceAccount:sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com"
       OR protoPayload.serviceData.policyDelta.bindingDeltas.member="serviceAccount:sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"
       OR protoPayload.metadata.policyDelta.bindingDeltas.member="serviceAccount:sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"
-      OR protoPayload.serviceData.policyDelta.auditConfigDeltas:
-      OR protoPayload.metadata.policyDelta.auditConfigDeltas:
+      OR protoPayload.serviceData.policyDelta.auditConfigDeltas:*
+      OR protoPayload.metadata.policyDelta.auditConfigDeltas:*
     )
   EOT
 

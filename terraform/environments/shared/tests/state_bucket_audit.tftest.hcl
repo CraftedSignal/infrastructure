@@ -67,7 +67,10 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
       strcontains(google_logging_metric.state_bucket_security_changes.filter, "storage.buckets.setIamPolicy"),
       strcontains(google_logging_metric.state_bucket_security_changes.filter, "craftedsignal-prod-test"),
       strcontains(google_logging_metric.state_bucket_security_changes.filter, "serviceusage.googleapis.com"),
-      strcontains(google_logging_metric.state_bucket_security_changes.filter, "auditConfigDeltas"),
+      strcontains(google_logging_metric.state_bucket_security_changes.filter, "protoPayload.serviceData.policyDelta.auditConfigDeltas:*"),
+      strcontains(google_logging_metric.state_bucket_security_changes.filter, "protoPayload.metadata.policyDelta.auditConfigDeltas:*"),
+      strcontains(google_logging_project_sink.state_bucket_audit.filter, "protoPayload.serviceData.policyDelta.auditConfigDeltas:*"),
+      strcontains(google_logging_project_sink.state_bucket_audit.filter, "protoPayload.metadata.policyDelta.auditConfigDeltas:*"),
     ])
     error_message = "The alert metrics must filter expected service accounts and IAM policy events."
   }
