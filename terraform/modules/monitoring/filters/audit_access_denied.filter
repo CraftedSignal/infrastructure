@@ -1,0 +1,5 @@
+(protoPayload.status.code=7 OR (
+  protoPayload.serviceName="k8s.io"
+  AND protoPayload.response.status="Failure"
+  AND (protoPayload.response.reason="Forbidden" OR protoPayload.response.reason="GKE Warden constraints violations")
+))

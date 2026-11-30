@@ -189,7 +189,7 @@ output "alert_categories" {
     gke            = ["unexpected_restart", "pod_crash_loop", "node_memory_pressure", "hpa_scaling", "node_scaling", "pod_oom_kill", "pod_eviction", "image_pull_failure", "volume_mount_failure", "failed_scheduling", "k8s_cluster_warnings", "gke_upgrade_notification"]
     cloudsql       = ["cloudsql_cpu", "cloudsql_connections", "cloudsql_backup_failure", "cloudsql_backup_recency", "cloudsql_disk", "cloudsql_replication_lag", "cloudsql_connection_exhaustion", "cloudsql_slow_queries", "cloudsql_lock_waits", "cloudsql_disk_read_iops"]
     temporal       = ["temporal_schedule_latency", "temporal_workflow_failures", "temporal_task_backlog", "temporal_error_logs"]
-    security       = ["binary_auth_denial", "k8s_forbidden_access", "pod_exec", "iam_changes", "firewall_changes", "audit_config_changes", "project_ownership_changes", "custom_role_changes", "vpc_network_changes", "vpc_route_changes", "sql_config_changes", "bucket_permission_changes", "compute_config_changes", "auth_failure_spike"]
+    security       = ["audit_access_denied", "binary_auth_denial", "k8s_forbidden_access", "pod_exec", "iam_changes", "firewall_changes", "audit_config_changes", "project_ownership_changes", "custom_role_changes", "vpc_network_changes", "vpc_route_changes", "sql_config_changes", "bucket_permission_changes", "compute_config_changes", "auth_failure_spike"]
     business       = ["company_created", "siem_connected"]
     uptime         = ["uptime_failure"]
     service_health = ["service_health_new_incident"]

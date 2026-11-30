@@ -865,6 +865,54 @@ EOT
   }
 }
 
+# Alert: Access denied in an audit record, including internal workloads.
+resource "google_monitoring_alert_policy" "audit_access_denied" {
+  display_name = "Audited Access Denied (${var.environment})"
+  project      = var.project_id
+  combiner     = "OR"
+
+  conditions {
+    display_name = "Permission or Kubernetes access denied"
+    condition_matched_log {
+      filter = <<-EOT
+        protoPayload.@type="type.googleapis.com/google.cloud.audit.AuditLog"
+        AND (${local.audit_access_denied_filter})
+      EOT
+      label_extractors = {
+        "principal" = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
+        "service"   = "EXTRACT(protoPayload.serviceName)"
+        "method"    = "EXTRACT(protoPayload.methodName)"
+        "resource"  = "EXTRACT(protoPayload.resourceName)"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    notification_rate_limit { period = "300s" }
+    auto_close = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      ## Audited access denied
+
+      **Environment:** ${var.environment}
+      **Principal:** $${log.extracted_label.principal}
+      **Service:** $${log.extracted_label.service}
+      **Method:** $${log.extracted_label.method}
+      **Resource:** $${log.extracted_label.resource}
+
+      Inspect the audit log for the denial reason and determine whether a workload
+      is broken or the attempt is unexpected. Do not grant access without review.
+      The alert covers emitted audit logs; not every service emits every denied call.
+    EOT
+  }
+}
+
 # Alert: Binary Authorization image denial
 # Fires when Binary Auth blocks an image from being deployed
 resource "google_monitoring_alert_policy" "binary_auth_denial" {

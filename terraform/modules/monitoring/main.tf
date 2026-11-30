@@ -13,6 +13,9 @@ terraform {
 }
 
 locals {
+  # A failed IAM authorization or Kubernetes admission/RBAC rejection. Keep
+  # these records even where successful Data Access traffic is excluded.
+  audit_access_denied_filter = trimspace(file("${path.module}/filters/audit_access_denied.filter"))
   # Successful quality gates and optional enrichment no-ops stay in Logging.
   # Exclude them from operational alerts. Transport, storage, and publishing
   # failures do not match.
@@ -479,7 +482,7 @@ resource "google_logging_project_bucket_config" "default" {
 # kubelets, GKE-managed namespaces and GKE's service agents reading the cluster
 # and Compute APIs and writing node metrics. Measured 2026-10-17 in prod it was
 # ~95% of the archive's 4.5 GiB/day. Anonymous requests, secret reads, and
-# access by people or app workloads are still archived.
+# access by people or app workloads, and denied requests, are still archived.
 resource "google_logging_project_sink" "audit_logs" {
   name        = "audit-log-sink-${var.environment}"
   project     = var.project_id
@@ -489,6 +492,7 @@ resource "google_logging_project_sink" "audit_logs" {
     AND NOT (
       protoPayload.serviceName="k8s.io"
       AND protoPayload.authenticationInfo.principalEmail=~"^system:"
+      AND NOT (${local.audit_access_denied_filter})
       AND (
         protoPayload.methodName="io.k8s.coordination.v1.leases.update"
         OR protoPayload.methodName="io.k8s.coordination.v1.leases.create"
@@ -498,6 +502,7 @@ resource "google_logging_project_sink" "audit_logs" {
     )
     AND NOT (
       LOG_ID("cloudaudit.googleapis.com/data_access")
+      AND NOT (${local.audit_access_denied_filter})
       AND NOT protoPayload.methodName:"secrets"
       AND (
         (
@@ -520,15 +525,16 @@ resource "google_storage_bucket_iam_member" "audit_logs_writer" {
 }
 
 # Keep Data Access audit logs out of the _Default bucket. The audit sink above
-# already archives them to GCS, and the _Default view filters them out, so the
+# archives the useful records to GCS, and the _Default view filters them out, so the
 # bucket copy was paid ingestion that nobody could query. Measured 2026-10-17 in
 # prod: ~100 GiB/month, almost all GKE control-plane reads (lease gets, master
-# health checks) logged by the allServices ADMIN_READ audit config.
+# health checks) logged by the allServices ADMIN_READ audit config. Keep denied
+# requests in _Default so log-based alerting can see them.
 resource "google_logging_project_exclusion" "default_data_access" {
   name        = "data-access-archived-to-gcs"
   project     = var.project_id
-  description = "Data Access audit logs are archived by ${google_logging_project_sink.audit_logs.name}; keep them out of the _Default bucket."
-  filter      = "LOG_ID(\"cloudaudit.googleapis.com/data_access\") OR LOG_ID(\"externalaudit.googleapis.com/data_access\")"
+  description = "Archive routine Data Access audit logs through ${google_logging_project_sink.audit_logs.name}; retain denied requests in the _Default bucket for alerting."
+  filter      = "(LOG_ID(\"cloudaudit.googleapis.com/data_access\") OR LOG_ID(\"externalaudit.googleapis.com/data_access\")) AND NOT (${local.audit_access_denied_filter})"
 }
 
 # Log-based metric: Unexpected external egress from app workloads
