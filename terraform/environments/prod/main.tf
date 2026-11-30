@@ -91,6 +91,17 @@ module "ephemeral_inputs" {
   project_id = var.project_id
 }
 
+# Preserve the existing application password in state until the live credential
+# and its recovery path have been verified. It previously populated DB_PASSWORD.
+resource "random_password" "app_db" {
+  length  = 32
+  special = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # Keep the password until the pinned Temporal chart and deployed release are
 # verified to no longer consume temporal-db-credentials.
 resource "random_password" "temporal_db" {
