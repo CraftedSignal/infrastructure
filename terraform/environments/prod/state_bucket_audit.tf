@@ -88,12 +88,14 @@ resource "google_logging_project_bucket_config" "state_bucket_audit" {
 }
 
 resource "google_logging_project_sink" "state_bucket_audit" {
-  project                = var.project_id
-  name                   = "terraform-state-audit"
-  description            = "Production state-bucket access, IAM and audit-configuration changes."
-  destination            = "logging.googleapis.com/${google_logging_project_bucket_config.state_bucket_audit.name}"
-  filter                 = local.prod_state_audit_sink_filter
-  unique_writer_identity = false
+  project     = var.project_id
+  name        = "terraform-state-audit"
+  description = "Production state-bucket access, IAM and audit-configuration changes."
+  destination = "logging.googleapis.com/${google_logging_project_bucket_config.state_bucket_audit.name}"
+  filter      = local.prod_state_audit_sink_filter
+  # Same-project log-bucket sinks have no writer identity; use the provider's
+  # read-back value to avoid a perpetual update after creation.
+  unique_writer_identity = true
 
   lifecycle {
     prevent_destroy = true

@@ -44,6 +44,7 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
       google_logging_project_bucket_config.state_bucket_audit.bucket_id == "terraform-state-audit",
       google_logging_project_bucket_config.state_bucket_audit.retention_days == 365,
       google_logging_project_bucket_config.state_bucket_audit.locked,
+      google_logging_project_sink.state_bucket_audit.unique_writer_identity,
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "cloudaudit.googleapis.com/data_access"),
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "storage.buckets.create"),
       strcontains(google_logging_project_sink.state_bucket_audit.filter, "storage.buckets.update"),
