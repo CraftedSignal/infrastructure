@@ -1,0 +1,153 @@
+name: Runtime artifact security
+
+on:
+  schedule:
+    - cron: '17 4,16 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/runtime-security.yml'
+      - 'tools/runtime-security/**'
+
+permissions:
+  contents: read
+
+# Serialize scheduled scans; PR validation has its own group.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('runtime-security-pr-{0}', github.event.pull_request.number) || 'runtime-security-production' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools/runtime-security -p 'test_*.py'
+      - name: Set up Terraform for offline permission tests
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: '1.15.5'
+          terraform_wrapper: false
+      - name: Check scanner permission modules without cloud credentials
+        run: |
+          terraform fmt -check -recursive tools/runtime-security/terraform
+          for scanner_module in tools/runtime-security/terraform tools/runtime-security/terraform/kubernetes; do
+            terraform -chdir="$scanner_module" init -backend=false -input=false
+            terraform -chdir="$scanner_module" validate -no-color
+            terraform -chdir="$scanner_module" test -no-color
+          done
+
+  scan:
+    # Hosted runners execute only reviewed canonical public main source with cloud identity.
+    if: >-
+      github.event.repository.private == false && (
+        github.repository_id == '1477651392' &&
+        github.repository_owner_id == '217312886' &&
+        github.repository == 'CraftedSignal/infrastructure' &&
+        github.ref == 'refs/heads/main' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require dedicated scanner configuration
+        env:
+          PROVIDER: ${{ vars.RUNTIME_SECURITY_WIF_PROVIDER }}
+        run: |
+          test -n "$PROVIDER" || { echo 'Dedicated scanner WIF provider is not configured'; exit 1; }
+          python3 -m unittest discover -s tools/runtime-security -p 'test_*.py'
+      - name: Prepare isolated gcloud configuration
+        run: |
+          umask 077
+          scanner_gcloud_config="$RUNNER_TEMP/runtime-security-gcloud-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "$scanner_gcloud_config"
+          printf 'CLOUDSDK_CONFIG=%s\n' "$scanner_gcloud_config" >> "$GITHUB_ENV"
+      - name: Authenticate scanner
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.RUNTIME_SECURITY_WIF_PROVIDER }}
+          audience: ${{ vars.RUNTIME_SECURITY_WIF_PROVIDER }}
+          service_account: sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          version: '593.0.0'
+          install_components: gke-gcloud-auth-plugin,kubectl
+      - uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395
+        id: cluster_credentials
+        with:
+          cluster_name: craftedsignal-prod
+          location: europe-west1
+          project_id: craftedsignal-prod
+          use_dns_based_endpoint: true
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.75.0
+          cache: 'false'
+          path: ${{ runner.temp }}/runtime-security-tools
+      - name: Inventory and scan actual runtime artifacts
+        id: scan
+        run: |
+          umask 077
+          scan_log="$RUNNER_TEMP/runtime-security-scan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          if python3 tools/runtime-security/runtime_security.py \
+            --output "$RUNNER_TEMP/runtime-security-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --scratch "$RUNNER_TEMP/runtime-security-private-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            > "$scan_log" 2>&1; then
+            echo 'Runtime security scan passed.'
+          else
+            echo 'Runtime security scan did not pass.'
+            exit 1
+          fi
+      - name: Archive detailed findings privately
+        id: archive
+        if: ${{ always() && !cancelled() && steps.auth.outcome == 'success' }}
+        run: >-
+          python3 tools/runtime-security/private_archive.py
+          --directory "$RUNNER_TEMP/runtime-security-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Send scanner status to monitoring
+        if: ${{ always() && !cancelled() && steps.auth.outcome == 'success' }}
+        env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+          ARCHIVE_OUTCOME: ${{ steps.archive.outcome }}
+        run: |
+          umask 077
+          status=failure
+          if [ "$SCAN_OUTCOME" = success ] && [ "$ARCHIVE_OUTCOME" = success ]; then status=success; fi
+          log="$RUNNER_TEMP/runtime-security-status-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          if ! gcloud logging write runtime-security-status "{\"status\":\"$status\"}" \
+            --project=craftedsignal-shared --payload-type=json > "$log" 2>&1; then
+            echo 'Runtime security status delivery failed.'
+            exit 1
+          fi
+      - name: Remove private scanner state after failure or cancellation
+        if: ${{ always() }}
+        env:
+          KUBECONFIG_TO_REMOVE: ${{ steps.cluster_credentials.outputs.kubeconfig_path }}
+        run: |
+          rm -rf -- "$RUNNER_TEMP/runtime-security-private-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$RUNNER_TEMP/runtime-security-gcloud-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$RUNNER_TEMP/runtime-security-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$RUNNER_TEMP/runtime-security-scan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log" \
+            "$RUNNER_TEMP/runtime-security-status-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          if [ -n "$KUBECONFIG_TO_REMOVE" ]; then
+            case "$KUBECONFIG_TO_REMOVE" in
+              "$GITHUB_WORKSPACE"/gha-kubeconfig-*)
+                test "${KUBECONFIG_TO_REMOVE%/*}" = "$GITHUB_WORKSPACE" || exit 1
+                rm -f -- "$KUBECONFIG_TO_REMOVE"
+                ;;
+              *) echo 'Refusing to remove an unexpected kubeconfig path'; exit 1 ;;
+            esac
+          fi

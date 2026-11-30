@@ -1,0 +1,103 @@
+{{- if .Values.migrations.job.enabled }}
+{{- $migrationEnvFrom := .Values.migrations.envFrom | default .Values.envFrom }}
+{{- /*
+Without worker.enabled the server selector has no component label, so the
+Service, PDB and PodMonitoring would also match the migrate pod.
+*/ -}}
+{{- if not .Values.worker.enabled }}
+{{- fail "migrations.job.enabled requires worker.enabled: the server selector only carries a component label when the worker Deployment is enabled" }}
+{{- end }}
+# Applies database migrations before the new pods roll out, so a slow migration
+# is not subject to pod startup probes. Runs with the server's identity,
+# config and egress. Migrations must stay backward compatible: old pods keep
+# serving while this Job runs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "craftedsignal.fullname" . }}-migrate
+  labels:
+    {{- include "craftedsignal.migrateLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "craftedsignal.migratePodLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "craftedsignal.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ include "craftedsignal.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- toYaml .Values.migrations.job.args | nindent 12 }}
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if or $migrationEnvFrom.secrets $migrationEnvFrom.configMaps }}
+          envFrom:
+            {{- range $migrationEnvFrom.secrets }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- range $migrationEnvFrom.configMaps }}
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.migrations.job.resources | nindent 12 }}
+          {{- if or .Values.tmpVolume.enabled .Values.extraVolumeMounts }}
+          volumeMounts:
+            {{- if .Values.tmpVolume.enabled }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.tmpVolume.enabled .Values.extraVolumes }}
+      volumes:
+        {{- if .Values.tmpVolume.enabled }}
+        - name: tmp
+          emptyDir:
+            {{- if .Values.tmpVolume.sizeLimit }}
+            sizeLimit: {{ .Values.tmpVolume.sizeLimit }}
+            {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        {{- toYaml (.Values.tolerations | default list) | nindent 8 }}
+{{- end }}

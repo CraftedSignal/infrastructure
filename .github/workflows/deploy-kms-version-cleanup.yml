@@ -1,0 +1,103 @@
+name: Deploy KMS Version Cleanup
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-changes
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  AR_REGISTRY: europe-west1-docker.pkg.dev
+  AR_IMAGE: craftedsignal-shared/craftedsignal/kms-version-cleanup
+  REGION: europe-west1
+
+jobs:
+  build:
+    name: Build and scan image
+    if: ${{ github.event.repository.private == false && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.publish-image.outputs.image-digest }}
+    steps:
+      - name: Checkout infrastructure source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: tools/kms-version-cleanup/go.mod
+          cache-dependency-path: tools/kms-version-cleanup/go.sum
+
+      - name: Test and build Linux binary
+        working-directory: tools/kms-version-cleanup
+        env:
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          go test ./...
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-w -s' -o kms-version-cleanup .
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: sa-kms-publish@craftedsignal-shared.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Login to Artifact Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.AR_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build local image for scanning
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: tools/kms-version-cleanup
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/CraftedSignal/infrastructure
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Scan and publish the immutable local image
+        id: publish-image
+        uses: ./.github/actions/publish-image
+        with:
+          source-image: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          target-image: ${{ env.AR_REGISTRY }}/${{ env.AR_IMAGE }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          report-name: trivy-kms-version-cleanup-${{ github.run_id }}
+
+
+      - name: Record the image for a reviewed production pin
+        env:
+          DIGEST_IMAGE: ${{ steps.publish-image.outputs.digest-image }}
+        run: |
+          {
+            echo '## KMS cleanup image published'
+            # Backticks are literal Markdown, not shell expansion.
+            # shellcheck disable=SC2016
+            printf -- '- Image: `%s`\n' "$DIGEST_IMAGE"
+            echo '- Submit the image digest as a reviewed change to terraform/environments/prod/kms_version_cleanup.tf.'
+            echo '- After merge, deploy through the production Terraform workflow.'
+          } >> "$GITHUB_STEP_SUMMARY"

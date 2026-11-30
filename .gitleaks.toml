@@ -1,0 +1,24 @@
+title = "Infrastructure secret and private artifact policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "terraform-state-or-plan"
+description = "Terraform state and generated plans must stay outside Git"
+path = '''(?i)(^|/)([^/]*\.tfstate(\.[^/]*)?|[^/]*\.tfplan(\.[^/]*)?|tfplan(\.[^/]*)?|plan\.(out|json)|plan_output\.txt|drift_output\.txt|terraform-plan[^/]*\.json)$'''
+
+[[rules]]
+id = "private-operational-artifact"
+description = "Raw operational evidence and audit exports must stay private"
+path = '''(^|/)(terraform/environments/[^/]+/output/|docs/(security|operations|runbooks|superpowers)/|docs/secret-rotation-inventory\.md$|RELEASE_HANDOFF\.md$|private-artifacts/)'''
+
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "Terraform variable reference contains no literal key material"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''(^|/)terraform/modules/error_reporting/main\.tf$''']
+  regexes = ['''^\s*secret_data\s*=\s*var\.ed25519_private_keys\s*$''']

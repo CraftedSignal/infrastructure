@@ -1,0 +1,142 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ti-bot
+  namespace: ti-bot
+  annotations:
+    threat-bot.craftedsignal.io/source-repository: "CraftedSignal/threat-bot"
+    threat-bot.craftedsignal.io/source-revision: "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+  labels:
+    app.kubernetes.io/name: ti-bot
+spec:
+  revisionHistoryLimit: 1
+  progressDeadlineSeconds: 720
+  replicas: 1
+  strategy:
+    type: Recreate  # SQLite requires single writer
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ti-bot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ti-bot
+        app.kubernetes.io/version: "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+    spec:
+      serviceAccountName: ti-bot
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ti-bot
+          # Source: CraftedSignal/threat-bot@d0db653f1b39b620dacdc968024f83db08b5c4ed. Digest-pinned release.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55
+          imagePullPolicy: IfNotPresent
+          args: ["-config=/app/config/config.yaml", "run"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # Have the Go GC aim below the 512Mi limit instead of letting the
+            # heap reach twice its live size between collections.
+            - name: GOMEMLIMIT
+              value: "384MiB"
+            # Dispatch token for the feed-notifier /dispatch endpoint.
+            # Required whenever notifier.url is configured. Provision the
+            # existing token in ti-bot-secrets and run the operator runtime
+            # Secret preflight before the Recreate rollout.
+            - name: NOTIFIER_DISPATCH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ti-bot-secrets
+                  key: notifier-dispatch-token
+            - name: BRAVE_SEARCH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ti-bot-secrets
+                  key: brave-search-api-key
+            - name: ABUSECH_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ti-bot-secrets
+                  key: abusech-auth-key
+                  optional: true
+          ports:
+            - name: health
+              containerPort: 8086
+              protocol: TCP
+          # Recovering a durable publication backlog can outlast normal probe
+          # deadlines. Runtime liveness/readiness begin after startup succeeds.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 384Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+              readOnly: true
+            - name: data
+              mountPath: /app/data
+            - name: secrets
+              mountPath: /app/secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: publisher-cache
+              mountPath: /app/cache
+      nodeSelector:
+        cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+      volumes:
+        - name: config
+          configMap:
+            name: ti-bot-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: ti-bot-data
+        - name: secrets
+          secret:
+            secretName: ti-bot-secrets
+            optional: true
+            items:
+              - key: github-app-key.pem
+                path: github-app-key.pem
+                mode: 0400
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: publisher-cache
+          emptyDir:
+            # 384 MiB cached bytes plus one bounded atomic-write temporary file.
+            sizeLimit: 512Mi

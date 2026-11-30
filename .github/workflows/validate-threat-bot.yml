@@ -1,0 +1,63 @@
+name: Validate Threat Bot deployment
+
+on:
+  pull_request:
+    paths:
+      - '.github/actions/**'
+      - '.github/scripts/threat-bot-release.py'
+      - '.github/tests/**'
+      - '.github/workflows/deploy-threat-bot.yml'
+      - '.github/workflows/validate-threat-bot.yml'
+      - 'k8s/threat-bot/**'
+      - 'k8s/tests/**'
+      - 'terraform/environments/prod/threat_bot.tf'
+      - 'tools/threat-bot-recovery/**'
+      - 'tools/threat-bot-release/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate manifests and deployment boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout candidate infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned Go for validation tools
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Install pinned validators
+        env:
+          GOBIN: ${{ runner.temp }}/threat-bot-tools
+          GOTOOLCHAIN: local
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: Validate schemas, state identities, and release boundaries
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/threat-bot-tools/actionlint"
+          "$RUNNER_TEMP/threat-bot-tools/kubeconform" -strict -summary -kubernetes-version 1.34.0 k8s/threat-bot/*.yaml
+          bash k8s/tests/threat-bot-durability.sh
+          bash k8s/tests/threat-bot-boundaries.sh
+          bash k8s/tests/threat-bot-deployer-rbac.sh
+          ruby .github/tests/threat_bot_release_workflow_test.rb
+          ruby .github/tests/trusted_release_deploy_test.rb
+          ruby .github/tests/image_scan_workflows_test.rb
+          python3 .github/tests/threat_bot_release_test.py
+          python3 .github/tests/threat_bot_ghcr_test.py
+          python3 .github/tests/threat_bot_operator_test.py
+          python3 .github/tests/threat_bot_prepare_operator_test.py
+          ruby .github/tests/threat_bot_authority_test.rb
+          ruby .github/tests/mirror_image_test.rb
+          python3 -m unittest discover -s tools/threat-bot-recovery -p 'test_*.py'

@@ -1,0 +1,167 @@
+version: 2
+
+updates:
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/publish-image"
+      - "/.github/actions/scan-image"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci):"
+    groups:
+      github-actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Terraform providers
+  - package-ecosystem: "terraform"
+    directory: "/terraform/environments/prod"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(tf):"
+    groups:
+      google-provider:
+        patterns:
+          - "hashicorp/google*"
+    # Child modules support provider majors 7 and 8. Future major upgrades
+    # still require an explicit compatibility review before updating the root.
+    ignore:
+      - dependency-name: "hashicorp/google*"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "terraform"
+    directory: "/terraform/environments/shared"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(tf):"
+
+  # Dedicated runtime scanner authentication modules.
+  - package-ecosystem: "terraform"
+    directories:
+      - "/tools/runtime-security/terraform"
+      - "/tools/runtime-security/terraform/kubernetes"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(tf):"
+    ignore:
+      - dependency-name: "hashicorp/google*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "hashicorp/kubernetes"
+        update-types: ["version-update:semver-major"]
+
+  # Runtime and maintenance images declared directly in Kubernetes manifests,
+  # Helm values, and Dockerfiles. Dependabot supports Docker image updates in
+  # Kubernetes/Helm YAML, so these point at the real source of truth instead of
+  # relying on an Actions workflow to copy versions from sentinel Dockerfiles.
+  # Public digest-pinned images need a version tag as well; private first-party
+  # release pins remain managed by their provenance-checked release workflows.
+  - package-ecosystem: "docker"
+    directories:
+      - "/k8s/base"
+      - "/k8s/temporal"
+      - "/tools/kms-version-cleanup"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(images):"
+    # Temporal minor/major releases can require a database schema migration.
+    # Keep patch updates automated, but upgrade the server and admin tools only
+    # through the explicit schema-update runbook before raising these pins.
+    ignore:
+      - dependency-name: "temporalio/server"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "temporalio/admin-tools"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+
+  # Helm CLI used by deploy workflows (azure/setup-helm version input)
+  - package-ecosystem: "docker"
+    directory: "/.github/docker/helm"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci):"
+
+  # Terraform CLI used by deploy-infra (TF_VERSION)
+  - package-ecosystem: "docker"
+    directory: "/.github/docker/terraform"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci):"
+
+  # Python dependencies used by Kubernetes manifest and infrastructure tests.
+  - package-ecosystem: "pip"
+    directory: "/k8s/tests"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(python):"
+    groups:
+      python-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Go maintenance helper
+  - package-ecosystem: "gomod"
+    directory: "/tools/kms-version-cleanup"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps):"
+    groups:
+      go-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
