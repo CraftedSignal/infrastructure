@@ -35,14 +35,31 @@ As of 2026-11-14 the repository remains private on an organization Free plan. Gi
 
 The public ruleset is staged, not applied. It requires a pull request, resolved review conversations, current `repository-checks`, `secret-scan`, `Manifest and workflow validation`, `Terraform validation (prod)` and `Terraform validation (shared)` successes from GitHub Actions, and no force pushes or branch deletion. It has no bypass actors and disables auto-merge. Every pull request needs one approving review from a code owner (the engineering team); GitHub does not count authors approving their own pull requests, and new commits dismiss earlier approvals. Latest-push approval is not required, so the approver may also have pushed the final commit. This is one independent reviewer, not full two-person control of every change. Bots must open reviewed pull requests; do not grant them protection bypass merely to preserve direct pushes.
 
-After the CI and compatible release automation are merged, a separate authorized publication operation must coordinate the transition and application of public controls. This tool does not perform publication. Once the repository is already public, an administrator can run:
+After the complete disclosure review, controller migration and freeze have passed,
+coordinate the visibility transition and application of public controls. This
+tool does not perform publication. Because this plan cannot enable rulesets while
+private, run the staged command immediately after the repository becomes public:
 
 ```sh
-python3 .github/scripts/repository-security.py apply-public-controls
+python3 .github/scripts/repository-security.py apply-staged-public-controls
 python3 .github/scripts/repository-security.py audit --public
 ```
 
-This command refuses a private repository and refuses to enforce the ruleset until all five required checks have succeeded on the current default-branch commit from GitHub Actions. It adds the managed ruleset without replacing other rules, requires approval for all external contributors' fork workflow runs, enables free public-repository secret scanning and push protection, and enables private vulnerability reporting. It does not enable paid Advanced Security on a private repository.
+The staged command refuses private or unknown visibility, requires `main`, and
+installs the same blocking ruleset before CI has finished. Required checks and
+reviews still block merges; re-enable the credential-free workflows, dispatch
+them on the current main commit and verify all required checks succeed. It also
+sets fork workflow approval, public secret scanning and push protection, and
+private vulnerability reporting. The transition is not atomic: limit who can
+change the repository, monitor the visibility-to-ruleset interval and check every
+command result. A failed partial application must be investigated and retried.
+The staged command does not establish that history, credentials or execution are
+safe to publish, and must not be used as a substitute for those gates.
+
+The existing `apply-public-controls` command remains available once all five
+required checks have succeeded on the current main commit from GitHub Actions.
+Both commands leave unrelated rulesets intact and refuse private repositories;
+neither changes visibility or enables paid Advanced Security on a private repo.
 
 Do not treat the staged policy as an active protection or publish before the release audit is complete. With the current Free private plan there is no protected private staging state; an operator must explicitly resolve that limitation before any visibility transition. Reverify trusted bot PR creation and merge behavior during that coordinated transition. The pull-request access policy and GitHub App permissions are independent controls.
 
