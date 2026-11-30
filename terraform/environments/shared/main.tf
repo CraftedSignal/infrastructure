@@ -462,7 +462,9 @@ resource "google_org_policy_policy" "org_allowed_policy_member_domains" {
   spec {
     rules {
       values {
-        allowed_values = ["C01hqdqol"]
+        # Preserve the existing second customer when reconciling the organization
+        # policy; earlier configurations explicitly supported an additional ID.
+        allowed_values = ["C01hqdqol", "C04flpe7r"]
       }
     }
   }

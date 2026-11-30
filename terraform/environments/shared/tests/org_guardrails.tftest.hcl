@@ -35,9 +35,9 @@ run "eu_and_private_backend_baseline_applies_to_future_projects" {
       google_org_policy_policy.org_resource_locations.parent == "organizations/123456789012",
       toset(google_org_policy_policy.org_resource_locations.spec[0].rules[0].values[0].allowed_values) == toset(["in:eu-locations"]),
       google_org_policy_policy.org_allowed_policy_member_domains.name == "organizations/123456789012/policies/iam.allowedPolicyMemberDomains",
-      toset(google_org_policy_policy.org_allowed_policy_member_domains.spec[0].rules[0].values[0].allowed_values) == toset(["C01hqdqol"]),
+      toset(google_org_policy_policy.org_allowed_policy_member_domains.spec[0].rules[0].values[0].allowed_values) == toset(["C01hqdqol", "C04flpe7r"]),
     ])
-    error_message = "The organization must restrict policy members to the configured customer and allow EU locations, excluding broad Europe and global replication."
+    error_message = "The organization must preserve both approved customer domains and allow EU locations, excluding broad Europe and global replication."
   }
 
   assert {
