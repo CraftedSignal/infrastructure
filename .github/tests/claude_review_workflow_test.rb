@@ -36,7 +36,7 @@ class ClaudeReviewWorkflowTest < Minitest::Test
   def test_oauth_provider_and_explicit_read_only_github_token_do_not_require_oidc
     analysis = WORKFLOW.fetch("jobs").fetch("claude-security-analysis")
     action = analysis.fetch("steps").find { |step| step.fetch("uses", "").start_with?("anthropics/claude-code-action@") }
-    assert_equal "anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67", action.fetch("uses")
+    assert_equal "anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c", action.fetch("uses")
     assert_equal "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}", action.dig("with", "claude_code_oauth_token")
     refute analysis.fetch("permissions").key?("id-token")
     %w[anthropic_federation_rule_id anthropic_organization_id use_vertex use_bedrock use_foundry].each do |input|
