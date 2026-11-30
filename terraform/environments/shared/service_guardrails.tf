@@ -3,9 +3,9 @@
 # Logging, Monitoring, Service Usage and Resource Manager are excluded by Google.
 # Adding an enabled API does not automatically approve it for resource usage.
 variable "enforce_resource_service_allowlists" {
-  description = "Enforce project-specific resource-service allowlists; review policy-denied audit logs before changing the approved service sets."
+  description = "Enforce project-specific resource-service allowlists only after reviewing dry-run policy violations for existing workloads."
   type        = bool
-  default     = true
+  default     = false
 }
 
 locals {
@@ -65,9 +65,9 @@ locals {
 
 # Only the two managed projects are restricted: the organization also contains
 # other projects whose API usage must be reviewed before any org-wide allowlist.
-# The enforced shared allowlist excludes general Compute/Run/Vertex workloads,
+# The proposed shared allowlist excludes general Compute/Run/Vertex workloads,
 # but permits containerfilesystem for production GKE image streaming. Production
-# excludes BigQuery. Core services excluded by Google stay available.
+# excludes BigQuery. Retain the existing denylist until dry-run has been reviewed.
 # Revisit these child replacements if an org-level service policy is introduced.
 resource "google_org_policy_policy" "project_approved_resource_services" {
   for_each = local.project_approved_resource_services
@@ -89,8 +89,7 @@ resource "google_org_policy_policy" "project_approved_resource_services" {
     }
   }
 
-  # Mirror the enforced allowlist in dry-run so policy changes can be compared
-  # against the active restriction before modifying the approved service set.
+  # Observe the candidate allowlist before enforcing it against live resources.
   dry_run_spec {
     inherit_from_parent = false
     rules {

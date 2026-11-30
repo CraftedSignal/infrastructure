@@ -134,7 +134,7 @@ run "services_require_project_specific_approval" {
   }
 }
 
-run "project_service_allowlists_are_enforced_by_default" {
+run "project_service_allowlists_are_observed_by_default" {
   command = plan
 
   plan_options {
@@ -144,11 +144,13 @@ run "project_service_allowlists_are_enforced_by_default" {
   assert {
     condition = alltrue([
       for policy in google_org_policy_policy.project_approved_resource_services : (
-        length(policy.spec[0].rules[0].values[0].allowed_values) > 0 &&
-        try(length(policy.spec[0].rules[0].values[0].denied_values), 0) == 0
+        toset(policy.spec[0].rules[0].values[0].denied_values) == toset([
+          "cloudbuild.googleapis.com", "cloudfunctions.googleapis.com", "clouddeploy.googleapis.com",
+        ]) &&
+        length(policy.dry_run_spec[0].rules[0].values[0].allowed_values) > 0
       )
     ])
-    error_message = "Project-specific resource-service allowlists must be enforced by default."
+    error_message = "Preserve the live retired-service denylist while observing the proposed allowlist before enforcement."
   }
 }
 
