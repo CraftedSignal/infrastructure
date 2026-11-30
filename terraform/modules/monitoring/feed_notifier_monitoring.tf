@@ -7,7 +7,7 @@ locals {
 }
 
 resource "google_monitoring_uptime_check_config" "feed_notifier" {
-  count        = var.feed_notifier_domain != "" ? 1 : 0
+  count        = var.enable_feed_notifier_uptime_check && var.feed_notifier_domain != "" ? 1 : 0
   display_name = "Feed Notifier (${var.environment})"
   project      = var.project_id
   timeout      = "10s"

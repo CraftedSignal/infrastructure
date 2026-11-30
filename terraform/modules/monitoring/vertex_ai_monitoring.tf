@@ -37,10 +37,7 @@ resource "google_monitoring_alert_policy" "vertex_ai_request_errors" {
 
   alert_strategy {
     notification_prompts = ["OPENED"]
-    notification_rate_limit {
-      period = "300s"
-    }
-    auto_close = "3600s"
+    auto_close           = "3600s"
   }
 
   documentation {
@@ -76,10 +73,7 @@ resource "google_monitoring_alert_policy" "vertex_ai_throttling" {
 
   alert_strategy {
     notification_prompts = ["OPENED"]
-    notification_rate_limit {
-      period = "300s"
-    }
-    auto_close = "3600s"
+    auto_close           = "3600s"
   }
 
   documentation {

@@ -152,6 +152,9 @@ resource "google_monitoring_alert_policy" "cloudsql_backup_failure" {
   notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
 
   alert_strategy {
+    notification_rate_limit {
+      period = "3600s"
+    }
     auto_close = "86400s"
   }
 
@@ -179,6 +182,9 @@ resource "google_monitoring_alert_policy" "cloudsql_backup_recency" {
   notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
 
   alert_strategy {
+    notification_rate_limit {
+      period = "3600s"
+    }
     auto_close = "86400s"
   }
 

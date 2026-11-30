@@ -36,6 +36,12 @@ variable "feed_notifier_domain" {
   default     = ""
 }
 
+variable "enable_feed_notifier_uptime_check" {
+  description = "Enable the public feed-notifier uptime check where VPC Service Controls permits its creation."
+  type        = bool
+  default     = false
+}
+
 variable "slack_channel" {
   description = "Slack channel name for alerts"
   type        = string
