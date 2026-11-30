@@ -106,3 +106,9 @@ variable "app_recaptcha_enforcement_preview" {
   description = "Run the app reCAPTCHA deny rule (1000) in preview so real scores can be observed before enforcing."
   type        = bool
 }
+
+variable "enable_downloads" {
+  description = "Enable download-gate host and endpoint rules only when the service is configured."
+  type        = bool
+  default     = false
+}

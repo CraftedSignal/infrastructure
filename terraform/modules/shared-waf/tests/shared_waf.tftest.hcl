@@ -9,6 +9,7 @@ variables {
   feed_domain                       = "notify.example.com"
   feed_site_origin                  = "https://feed.example.com"
   reporting_domain                  = "reporting.example.com"
+  enable_downloads                  = true
   downloads_domain                  = "downloads.example.com"
   app_recaptcha_score_threshold     = 0.3
   app_recaptcha_enforcement_preview = true
@@ -285,5 +286,18 @@ run "credential_protection_can_be_enforced" {
       if rule.priority == 1000
     ])
     error_message = "Promoting credential protection must enforce the existing deny rule at priority 1000."
+  }
+}
+
+run "disabled_downloads_preserves_existing_host_and_path_rules" {
+  command = plan
+  variables { enable_downloads = false }
+  assert {
+    condition = alltrue([
+      length([for rule in google_compute_security_policy.shared.rule : rule if rule.priority == 4600]) == 0,
+      one([for rule in google_compute_security_policy.shared.rule : rule.match[0].expr[0].expression if rule.priority == 1210]) == "request.headers['host'] == 'reporting.example.com' && !(request.path.matches('^/(?:healthz|logs)$'))",
+      !strcontains(one([for rule in google_compute_security_policy.shared.rule : rule.match[0].expr[0].expression if rule.priority == 10000]), "downloads.example.com"),
+    ])
+    error_message = "The disabled download gate must not add a throttle or alter the existing host and reporting-path boundary."
   }
 }

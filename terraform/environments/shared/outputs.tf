@@ -31,12 +31,12 @@ output "error_reporting_workload_identity_provider" {
 
 output "downloads_artifact_registry_url" {
   description = "Artifact Registry URL for download-gate images"
-  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.downloads.repository_id}"
+  value       = var.enable_downloads ? "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.downloads[0].repository_id}" : null
 }
 
 output "downloads_release_service_account_email" {
   description = "Service account email for the downloads GitHub Actions release workflow"
-  value       = google_service_account.downloads_release.email
+  value       = var.enable_downloads ? google_service_account.downloads_release[0].email : null
 }
 
 output "prod_project_id" {

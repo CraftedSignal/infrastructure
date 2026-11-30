@@ -23,6 +23,14 @@ mock_provider "time" {
 }
 
 variables {
+  enable_downloads               = true
+  downloads_github_repository_id = "1000000001"
+  github_repository_ids = {
+    "CraftedSignal/infrastructure"  = "1477651392"
+    "CraftedSignal/error-reporting" = "1314699464"
+    "CraftedSignal/platform"        = "1125331223"
+    "CraftedSignal/downloads"       = "1000000001"
+  }
   human_operator_email        = "operator@reserved.example"
   billing_administrator_email = "billing-admin@reserved.example"
   billing_alert_email         = "billing-alerts@reserved.example"
@@ -99,12 +107,12 @@ run "production_perimeter_is_enforced_by_default" {
   assert {
     condition = one([
       for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
-      toset(policy.ingress_from[0].identities) == toset(["principalSet://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/attribute.repository/CraftedSignal/downloads"]) &&
+      toset(policy.ingress_from[0].identities) == toset(["principalSet://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/attribute.workflow_ref/CraftedSignal/downloads/.github/workflows/release.yml@refs/heads/main"]) &&
       toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
       toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["iamcredentials.googleapis.com"])
       if policy.title == "github-wif-downloads"
     ])
-    error_message = "Only tokens mapped to the downloads repository may exchange for its release identity, and only in the shared project."
+    error_message = "Only the signed downloads release workflow on main may exchange for its release identity, and only in the shared project."
   }
   assert {
     condition = one([

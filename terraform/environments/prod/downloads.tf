@@ -4,6 +4,7 @@
 # owns the secret containers, their IAM and the Cloud Run references, never a
 # version. Its registry and release identity live in the shared environment.
 module "downloads" {
+  count  = var.enable_downloads ? 1 : 0
   source = "../../modules/downloads"
 
   project_id     = var.project_id
@@ -36,10 +37,10 @@ module "downloads" {
 }
 
 resource "cloudflare_dns_record" "downloads" {
-  count                   = var.downloads_container_image != "" ? 1 : 0
+  count                   = var.enable_downloads && var.downloads_container_image != "" ? 1 : 0
   zone_id                 = var.cloudflare_zone_id
   name                    = var.downloads_domain
-  content                 = module.downloads.load_balancer_ip
+  content                 = module.downloads[0].load_balancer_ip
   type                    = "A"
   proxied                 = false
   ttl                     = 300

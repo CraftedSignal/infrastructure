@@ -48,6 +48,30 @@ mock_provider "google" {
   }
 }
 
+run "downloads_permissions_are_granted_only_when_enabled" {
+  command = plan
+  variables { enable_downloads = false }
+  assert {
+    condition = alltrue([
+      for permission in ["datastore.indexes.create", "datastore.indexes.delete", "datastore.indexes.get", "datastore.indexes.list", "datastore.indexes.update", "datastore.operations.get"] :
+      !contains(google_project_iam_custom_role.terraform_provisioner.permissions, permission)
+    ])
+    error_message = "The Terraform identity must not gain download-gate index permissions while downloads is disabled."
+  }
+}
+
+run "downloads_permissions_enabled" {
+  command = plan
+  variables { enable_downloads = true }
+  assert {
+    condition = alltrue([
+      for permission in ["datastore.indexes.create", "datastore.indexes.delete", "datastore.indexes.get", "datastore.indexes.list", "datastore.indexes.update", "datastore.operations.get"] :
+      contains(google_project_iam_custom_role.terraform_provisioner.permissions, permission)
+    ])
+    error_message = "The enabled download gate must be provisionable with its reviewed index permissions."
+  }
+}
+
 variables {
   project_id                     = "craftedsignal-test"
   project_number                 = "123456789012"
@@ -217,8 +241,6 @@ run "security_defaults" {
         "containeranalysis.notes.getIamPolicy",
         "datastore.databases.get",
         "datastore.databases.getMetadata",
-        "datastore.indexes.get",
-        "datastore.operations.get",
         "pubsub.subscriptions.get",
         "pubsub.topics.get",
         "run.jobs.get",

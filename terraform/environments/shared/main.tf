@@ -137,6 +137,9 @@ locals {
   # a service references an image in another project. Keep the deployer's
   # access on only the three repositories used by prod Cloud Run services.
   prod_terraform_service_account = "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"
+  effective_github_repository_ids = merge(var.github_repository_ids, var.enable_downloads ? {
+    (var.downloads_github_repo) = var.downloads_github_repository_id
+  } : {})
   artifact_registry_reader_bindings = merge(
     {
       for service_account in var.artifact_registry_reader_service_accounts : service_account => {
@@ -153,11 +156,13 @@ locals {
         repository      = google_artifact_registry_repository.error_reporting.name
         service_account = local.prod_terraform_service_account
       }
+    },
+    var.enable_downloads ? {
       "prod-terraform-downloads" = {
-        repository      = google_artifact_registry_repository.downloads.name
+        repository      = google_artifact_registry_repository.downloads[0].name
         service_account = local.prod_terraform_service_account
       }
-    },
+    } : {},
   )
 }
 
@@ -195,16 +200,15 @@ resource "google_iam_workload_identity_pool_provider" "github" {
 
   # Visibility is bound to each immutable repository ID. Other repositories
   # retain their private-only trust when infrastructure becomes public.
-  attribute_condition = "assertion.repository_owner_id == '${var.github_repository_owner_id}' && assertion.ref == 'refs/heads/main' && (${join(" || ", [for name, id in var.github_repository_ids : name == var.github_repo ? "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'public' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule'))" : "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'private')"])})"
+  attribute_condition = "assertion.repository_owner_id == '${var.github_repository_owner_id}' && assertion.ref == 'refs/heads/main' && (${join(" || ", [for name, id in local.effective_github_repository_ids : name == var.github_repo ? "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'public' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule'))" : "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'private')"])})"
 
   lifecycle {
     precondition {
-      condition = toset(keys(var.github_repository_ids)) == toset([
+      condition = toset(keys(local.effective_github_repository_ids)) == toset(concat([
         var.github_repo,
         var.error_reporting_github_repo,
         var.platform_github_repo,
-        var.downloads_github_repo,
-      ])
+      ], var.enable_downloads ? [var.downloads_github_repo] : []))
       error_message = "Every admitted repository must have an immutable ID; the trust map cannot admit additional repositories."
     }
   }

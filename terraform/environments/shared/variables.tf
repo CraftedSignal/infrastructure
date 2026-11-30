@@ -30,10 +30,7 @@ variable "github_repository_owner_id" {
 variable "github_repository_ids" {
   description = "Trusted repository names paired with immutable GitHub IDs; update together when adapting the repository inputs."
   type        = map(string)
-  # TODO(downloads): add "CraftedSignal/downloads" = "<immutable repository ID>"
-  # once that repository exists (gh api repos/CraftedSignal/downloads --jq .id).
-  # Until then the workload-identity provider precondition fails the plan on
-  # purpose: var.downloads_github_repo is admitted but has no ID to pin.
+  # Add the downloads repository and immutable ID only when enabling downloads.
   default = {
     "CraftedSignal/infrastructure"  = "1477651392"
     "CraftedSignal/error-reporting" = "1314699464"
@@ -207,5 +204,21 @@ variable "billing_administrator_email" {
   validation {
     condition     = can(regex("^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$", var.billing_administrator_email))
     error_message = "billing_administrator_email must be an explicitly configured email address."
+  }
+}
+
+variable "enable_downloads" {
+  description = "Enable the download-gate registry and its narrowly scoped federation only after its repository ID is known."
+  type        = bool
+  default     = false
+}
+
+variable "downloads_github_repository_id" {
+  description = "Immutable numeric GitHub repository ID for the downloads publisher; required when enabled."
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_downloads || can(regex("^[0-9]+$", var.downloads_github_repository_id))
+    error_message = "Set the immutable numeric downloads repository ID before enabling downloads."
   }
 }

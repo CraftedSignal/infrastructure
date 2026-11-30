@@ -4,7 +4,7 @@
 locals {
   terraform_provisioner_role_id = "craftedsignalTerraform${title(var.environment)}"
 
-  terraform_provisioner_permissions = [
+  terraform_provisioner_permissions = concat([
     # Compute networking, load balancing, Cloud Armor, and project metadata.
     "compute.addresses.create",
     "compute.addresses.createInternal",
@@ -201,12 +201,6 @@ locals {
     "datastore.databases.getMetadata",
     "datastore.databases.list",
     "datastore.databases.update",
-    "datastore.indexes.create",
-    "datastore.indexes.delete",
-    "datastore.indexes.get",
-    "datastore.indexes.list",
-    "datastore.indexes.update",
-    "datastore.operations.get",
 
     # Cloud SQL infrastructure without SQL execution, import, or export.
     "cloudsql.databases.create",
@@ -335,7 +329,14 @@ locals {
     "recaptchaenterprise.keys.list",
     "recaptchaenterprise.keys.update",
     "recaptchaenterprise.projectmetadata.get",
-  ]
+    ], var.enable_downloads ? [
+    "datastore.indexes.create",
+    "datastore.indexes.delete",
+    "datastore.indexes.get",
+    "datastore.indexes.list",
+    "datastore.indexes.update",
+    "datastore.operations.get",
+  ] : [])
 }
 
 resource "google_project_iam_custom_role" "terraform_provisioner" {

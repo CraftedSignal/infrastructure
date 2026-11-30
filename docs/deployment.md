@@ -75,27 +75,33 @@ Its incident bucket is detached from Terraform with `removed` and
 and objects while leaving their existing lifecycle expiry in effect. Keep that
 migration block until all installations have applied the retirement.
 
-The download gate (`downloads-prod`, `downloads.craftedsignal.io`) lets on-prem
-license holders sign in and fetch release files. Its source is the private
-`downloads` repository; Terraform holds everything else in
+The proposed download gate (`downloads-prod`, `downloads.craftedsignal.io`) is
+disabled by default. When configured, it lets on-prem license holders sign in
+and fetch release files. Its source is intended to be the private `downloads`
+repository; Terraform holds the infrastructure in
 `terraform/modules/downloads`, `terraform/environments/prod/downloads.tf` and
 `terraform/environments/shared/downloads.tf`. It is brought up in this order,
 because each step needs the one before it:
 
-1. Create the repository and add its immutable ID to `github_repository_ids`
-   (shared). The federation provider's precondition fails the shared plan until
-   that entry exists.
+1. Create the private repository and record its immutable numeric ID in the
+   GitHub Actions variable `DOWNLOADS_GITHUB_REPOSITORY_ID`. The shared plan
+   fails closed if downloads is enabled without that ID.
 2. Create the two GitHub Apps (one reads the releases repository, one reads the
    active-license list) and supply their four App and installation IDs to the
-   production root. They have no default, so a production plan fails without
-   them.
-3. Apply with `downloads_container_image` empty. This creates the registry and
+   Actions variables `DOWNLOADS_GITHUB_APP_ID`, `DOWNLOADS_GITHUB_INSTALLATION_ID`,
+   `DOWNLOADS_LICENSES_GITHUB_APP_ID` and `DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID`.
+   The production plan fails closed if enabled without numeric values.
+3. Set the Actions variable `DOWNLOADS_ENABLED` to `true`, then apply with
+   `downloads_container_image` empty. The same switch is used by shared,
+   production and drift checks. This creates the registry and
    release identity (shared), and the runtime identity, the two empty secret
    containers and the Firestore database (production). No service, load
    balancer or DNS record exists yet.
 4. Add one version to each secret container: the Apps' private keys, out of
    band. Terraform never holds them.
-5. Publish an image from the downloads repository's release workflow.
+5. Publish an image from `.github/workflows/release.yml` on the downloads
+   repository's `main` branch. Only that workflow may assume the publisher
+   identity. Review and update the trust binding first if the workflow path changes.
 6. Commit its scanned digest as `downloads_container_image`, add the matching
    pin to `tools/runtime-security/config.json`, and apply. This creates the
    service, the load balancer, the managed certificate, the alerts and the DNS

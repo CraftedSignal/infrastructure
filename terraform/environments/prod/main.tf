@@ -133,6 +133,7 @@ module "security" {
   environment                    = local.environment
   workload_identity_pool_name    = var.workload_identity_pool_name
   github_repo                    = var.github_repo
+  enable_downloads               = var.enable_downloads
   enable_access_approval         = true
   access_approval_approver_email = var.human_operator_email
   # The separate organization billing-domain exception does not grant that
@@ -309,6 +310,7 @@ module "shared_waf" {
   feed_site_origin = var.feed_notifier_site_origin
   reporting_domain = "reporting.craftedsignal.io"
   downloads_domain = var.downloads_domain
+  enable_downloads = var.enable_downloads
 
   app_recaptcha_score_threshold     = 0.3
   feed_recaptcha_score_threshold    = 0.5

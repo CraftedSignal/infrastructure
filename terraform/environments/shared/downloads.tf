@@ -5,6 +5,7 @@
 # A repository of its own, as for error-reporting: the release identity below
 # can then write download-gate images and nothing else.
 resource "google_artifact_registry_repository" "downloads" {
+  count         = var.enable_downloads ? 1 : 0
   location      = var.region
   repository_id = "downloads"
   description   = "Container image for the CraftedSignal download gate"
@@ -40,9 +41,10 @@ resource "google_artifact_registry_repository" "downloads" {
 # the shared project. The prod Terraform deployer's read access is the
 # "prod-terraform-downloads" entry in local.artifact_registry_reader_bindings.
 resource "google_artifact_registry_repository_iam_member" "downloads_prod_reader" {
+  count      = var.enable_downloads ? 1 : 0
   project    = var.project_id
-  location   = google_artifact_registry_repository.downloads.location
-  repository = google_artifact_registry_repository.downloads.name
+  location   = google_artifact_registry_repository.downloads[0].location
+  repository = google_artifact_registry_repository.downloads[0].name
   role       = "roles/artifactregistry.reader"
   member     = "serviceAccount:service-${google_project.prod.number}@serverless-robot-prod.iam.gserviceaccount.com"
 }
@@ -52,6 +54,7 @@ resource "google_artifact_registry_repository_iam_member" "downloads_prod_reader
 # GitHub receives no key: OIDC can impersonate this writer only from the
 # downloads repository, and the writer is scoped to the one repository above.
 resource "google_service_account" "downloads_release" {
+  count        = var.enable_downloads ? 1 : 0
   project      = var.project_id
   account_id   = "sa-downloads-release"
   display_name = "Downloads Release CI"
@@ -59,24 +62,23 @@ resource "google_service_account" "downloads_release" {
 }
 
 resource "google_artifact_registry_repository_iam_member" "downloads_release_writer" {
+  count      = var.enable_downloads ? 1 : 0
   project    = var.project_id
-  location   = google_artifact_registry_repository.downloads.location
-  repository = google_artifact_registry_repository.downloads.name
+  location   = google_artifact_registry_repository.downloads[0].location
+  repository = google_artifact_registry_repository.downloads[0].name
   role       = "roles/artifactregistry.writer"
-  member     = "serviceAccount:${google_service_account.downloads_release.email}"
+  member     = "serviceAccount:${google_service_account.downloads_release[0].email}"
 }
 
-# Bound by the mapped repository attribute, not by subject: the provider's
-# attribute condition already admits only private, refs/heads/main tokens whose
-# repository name and immutable ID are paired in var.github_repository_ids, and
-# the subject format a new repository issues (name-only or owner/repository IDs)
-# is not known before its first workflow run.
+# Bind the publisher to one signed workflow identity on main. The provider also
+# requires the private repository name and immutable ID to match.
 locals {
-  downloads_release_principal_set = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.downloads_github_repo}"
+  downloads_release_principal_set = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${var.downloads_github_repo}/.github/workflows/release.yml@refs/heads/main"
 }
 
 resource "google_service_account_iam_member" "downloads_release_workload_identity" {
-  service_account_id = google_service_account.downloads_release.name
+  count              = var.enable_downloads ? 1 : 0
+  service_account_id = google_service_account.downloads_release[0].name
   role               = "roles/iam.workloadIdentityUser"
   member             = local.downloads_release_principal_set
 

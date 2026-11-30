@@ -116,6 +116,41 @@ class CiRetainedInputsTest < Minitest::Test
     end
   end
 
+  def test_download_gate_opt_in_and_identifiers_match_deployment_and_drift
+    document = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/deploy-infra.yml")), aliases: true)
+    %w[terraform terraform-prod drift].each do |job|
+      assert_equal "${{ vars.DOWNLOADS_ENABLED == 'true' }}", document.dig("jobs", job, "env", "TF_VAR_enable_downloads")
+    end
+    %w[terraform drift].each do |job|
+      assert_equal "${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID || '' }}", document.dig("jobs", job, "env", "TF_VAR_downloads_github_repository_id")
+    end
+    %w[terraform-prod drift].each do |job|
+      %w[GITHUB_APP_ID GITHUB_INSTALLATION_ID LICENSES_GITHUB_APP_ID LICENSES_GITHUB_INSTALLATION_ID].each do |id|
+        assert_equal "${{ vars.DOWNLOADS_#{id} || '' }}", document.dig("jobs", job, "env", "TF_VAR_downloads_#{id.downcase}")
+      end
+    end
+  end
+
+  def test_download_gate_preflight_blocks_partial_deployment_without_all_ids
+    document = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/deploy-infra.yml")), aliases: true)
+    script = document.dig("jobs", "prepare", "steps").find { |step| step["id"] == "set-matrix" }.fetch("run")
+    names = %w[DOWNLOADS_GITHUB_REPOSITORY_ID DOWNLOADS_GITHUB_APP_ID DOWNLOADS_GITHUB_INSTALLATION_ID DOWNLOADS_LICENSES_GITHUB_APP_ID DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID]
+    Dir.mktmpdir do |directory|
+      base = {"EVENT_NAME" => "schedule", "GITHUB_OUTPUT" => File.join(directory, "output"), "DOWNLOADS_ENABLED" => "true"}
+      names.each { |name| base[name] = "12345" }
+      _, _, ok = Open3.capture3(base, "bash", "-c", script)
+      assert ok.success?, "Configured download identifiers must pass preflight"
+      names.each do |missing|
+        bad = base.merge(missing => "SYNTHETIC_SECRET_invalid")
+        stdout, stderr, status = Open3.capture3(bad, "bash", "-c", script)
+        refute status.success?, "#{missing} must be checked before any apply"
+        refute_includes stdout + stderr, "SYNTHETIC_SECRET_invalid"
+      end
+      _, _, disabled = Open3.capture3(base.merge("DOWNLOADS_ENABLED" => "false", names.first => ""), "bash", "-c", script)
+      assert disabled.success?, "Disabled downloads must not require any identifiers"
+    end
+  end
+
   def test_pull_request_ci_invokes_all_security_regression_suites_without_credentials
     document = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/ci.yml")), aliases: true)
     assert (document["on"] || document[true]).key?("pull_request")

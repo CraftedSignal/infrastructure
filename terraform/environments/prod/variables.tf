@@ -162,28 +162,47 @@ variable "downloads_container_image" {
   default     = ""
 }
 
-# The two GitHub Apps do not exist yet, so these four IDs have no default and
-# a plan fails until they are supplied. They are identifiers, not credentials;
-# the Apps' private keys go to Secret Manager and never through Terraform.
+# The App IDs are required only when downloads is enabled. Private keys go
+# to Secret Manager and never through Terraform.
 
 variable "downloads_github_app_id" {
   description = "ID of the GitHub App through which the download gate reads CraftedSignal/releases."
   type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_downloads || can(regex("^[0-9]+$", var.downloads_github_app_id))
+    error_message = "Enable downloads only with a numeric downloads_github_app_id."
+  }
 }
 
 variable "downloads_github_installation_id" {
   description = "Installation ID of the releases GitHub App on the CraftedSignal organization."
   type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_downloads || can(regex("^[0-9]+$", var.downloads_github_installation_id))
+    error_message = "Enable downloads only with a numeric downloads_github_installation_id."
+  }
 }
 
 variable "downloads_licenses_github_app_id" {
   description = "ID of the GitHub App through which the download gate reads the active-license list in CraftedSignal/licensing."
   type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_downloads || can(regex("^[0-9]+$", var.downloads_licenses_github_app_id))
+    error_message = "Enable downloads only with a numeric downloads_licenses_github_app_id."
+  }
 }
 
 variable "downloads_licenses_github_installation_id" {
   description = "Installation ID of the licenses GitHub App on the CraftedSignal organization."
   type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_downloads || can(regex("^[0-9]+$", var.downloads_licenses_github_installation_id))
+    error_message = "Enable downloads only with a numeric downloads_licenses_github_installation_id."
+  }
 }
 
 variable "downloads_public_invocation" {
@@ -326,4 +345,10 @@ variable "gmail_delegated_subject" {
     condition     = can(regex("^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$", var.gmail_delegated_subject))
     error_message = "gmail_delegated_subject must be an explicitly configured email address."
   }
+}
+
+variable "enable_downloads" {
+  description = "Enable the download gate after its GitHub Apps and private credentials are provisioned."
+  type        = bool
+  default     = false
 }

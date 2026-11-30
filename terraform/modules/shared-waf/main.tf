@@ -208,10 +208,10 @@ resource "google_compute_security_policy" "shared" {
   rule {
     action      = "deny(404)"
     priority    = 1210
-    description = "Block unknown reporting and downloads routes at the edge"
+    description = var.enable_downloads ? "Block unknown reporting and downloads routes at the edge" : "Block unknown reporting routes at the edge"
     match {
       expr {
-        expression = "(${local.reporting_host} && !(${local.reporting_allowed_path})) || (${local.downloads_host} && !(${local.downloads_allowed_path}))"
+        expression = var.enable_downloads ? "(${local.reporting_host} && !(${local.reporting_allowed_path})) || (${local.downloads_host} && !(${local.downloads_allowed_path}))" : "${local.reporting_host} && !(${local.reporting_allowed_path})"
       }
     }
   }
@@ -335,7 +335,7 @@ resource "google_compute_security_policy" "shared" {
   # throttles so a priority migration at the advanced-rule quota frees this slot
   # too. It takes the policy's twentieth and last advanced-rule slot.
   dynamic "rule" {
-    for_each = var.enable_endpoint_throttles ? [true] : []
+    for_each = var.enable_downloads && var.enable_endpoint_throttles ? [true] : []
     content {
       action      = "throttle"
       priority    = 4600
@@ -414,7 +414,7 @@ resource "google_compute_security_policy" "shared" {
     description = "Block unknown hosts and direct-IP requests"
     match {
       expr {
-        expression = "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host} || ${local.downloads_host})"
+        expression = var.enable_downloads ? "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host} || ${local.downloads_host})" : "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host})"
       }
     }
   }

@@ -169,3 +169,9 @@ variable "application_encryption" {
     error_message = "Confidential Space signing key fingerprints must be lower-case 64-character SHA-256 hex fingerprints."
   }
 }
+
+variable "enable_downloads" {
+  description = "Grant index-management permissions only when the download gate is enabled."
+  type        = bool
+  default     = false
+}

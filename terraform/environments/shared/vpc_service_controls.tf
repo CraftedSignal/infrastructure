@@ -261,23 +261,6 @@ locals {
       source     = "*"
       operations = { "artifactregistry.googleapis.com" = ["*"] }
     }
-    "github-wif-downloads" = {
-      identities = [local.downloads_release_principal_set]
-      resources  = [local.vpcsc_shared]
-      source     = "*" # GitHub runner
-      operations = { "iamcredentials.googleapis.com" = ["*"] }
-    }
-    "downloads-release" = {
-      identities = ["serviceAccount:sa-downloads-release@${var.project_id}.iam.gserviceaccount.com"]
-      resources  = [local.vpcsc_shared]
-      source     = "*" # GitHub runner
-      operations = {
-        "artifactregistry.googleapis.com" = [
-          "artifactregistry.googleapis.com/DockerRead",
-          "artifactregistry.googleapis.com/DockerWrite",
-        ]
-      }
-    }
     "error-reporting-publish" = {
       identities = ["serviceAccount:error-reporting-prod@${var.prod_project_id}.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]
@@ -337,7 +320,25 @@ locals {
 
   # Recovery source independence applies only to exact dedicated identities.
   # The sink writer is separate and receives only the shared Logging path.
-  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, local.breakglass_enabled ? {
+  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, var.enable_downloads ? {
+    "github-wif-downloads" = {
+      identities = [local.downloads_release_principal_set]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = { "iamcredentials.googleapis.com" = ["*"] }
+    }
+    "downloads-release" = {
+      identities = ["serviceAccount:sa-downloads-release@${var.project_id}.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = {
+        "artifactregistry.googleapis.com" = [
+          "artifactregistry.googleapis.com/DockerRead",
+          "artifactregistry.googleapis.com/DockerWrite",
+        ]
+      }
+    }
+    } : {}, local.breakglass_enabled ? {
     "terraform-shared" = merge(local.vpcsc_ingress_rules_base["terraform-shared"], {
       operations = merge(local.vpcsc_ingress_rules_base["terraform-shared"].operations, {
         # The shared runner may create and read audit controls but cannot

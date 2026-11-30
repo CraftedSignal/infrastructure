@@ -60,8 +60,24 @@ jobs:
           SHARED_STATE_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED }}
           PROD_STATE_MIGRATED: ${{ vars.PROD_STATE_BACKEND_MIGRATED }}
           REMOVE_SHARED_STORAGE_ADMIN: ${{ vars.REMOVE_SHARED_PROJECT_STORAGE_ADMIN }}
+          DOWNLOADS_ENABLED: ${{ vars.DOWNLOADS_ENABLED }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ vars.DOWNLOADS_GITHUB_APP_ID }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_GITHUB_INSTALLATION_ID }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_APP_ID }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID }}
         run: |
           set -euo pipefail
+          if [ "${DOWNLOADS_ENABLED:-}" = 'true' ]; then
+            for id in "${DOWNLOADS_GITHUB_REPOSITORY_ID:-}" "${DOWNLOADS_GITHUB_APP_ID:-}" \
+              "${DOWNLOADS_GITHUB_INSTALLATION_ID:-}" "${DOWNLOADS_LICENSES_GITHUB_APP_ID:-}" \
+              "${DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID:-}"; do
+              if [[ ! "$id" =~ ^[0-9]+$ ]]; then
+                echo '::error::Downloads requires all five numeric repository and App identifiers before deployment'
+                exit 1
+              fi
+            done
+          fi
           if [ "$EVENT_NAME" == "schedule" ]; then
             {
               echo 'environments=["shared"]'
@@ -174,6 +190,8 @@ jobs:
       TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
       TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
       TF_VAR_runtime_security_monitoring_active: ${{ vars.RUNTIME_SECURITY_MONITORING_ACTIVE == 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_downloads_github_repository_id: ${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID || '' }}
       TF_VAR_state_bucket_audit_prepared: ${{ vars.STATE_BUCKET_AUDIT_PREPARED == 'true' }}
       TF_VAR_state_audit_organization_sink_verified: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED == 'true' }}
       TF_VAR_state_audit_organization_sink_writer_identity: ${{ vars.STATE_AUDIT_ORG_SINK_WRITER_IDENTITY || '' }}
@@ -436,6 +454,11 @@ jobs:
     timeout-minutes: 60
     env:
       TF_VAR_waf_enable_endpoint_throttles: ${{ vars.WAF_ENABLE_ENDPOINT_THROTTLES || 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_downloads_github_app_id: ${{ vars.DOWNLOADS_GITHUB_APP_ID || '' }}
+      TF_VAR_downloads_github_installation_id: ${{ vars.DOWNLOADS_GITHUB_INSTALLATION_ID || '' }}
+      TF_VAR_downloads_licenses_github_app_id: ${{ vars.DOWNLOADS_LICENSES_GITHUB_APP_ID || '' }}
+      TF_VAR_downloads_licenses_github_installation_id: ${{ vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID || '' }}
       TF_VAR_slack_webhook_token_revision: ${{ vars.SLACK_WEBHOOK_TOKEN_REVISION || '1' }}
       TF_VAR_error_reporting_slack_webhook_revision: ${{ vars.ERROR_REPORTING_SLACK_WEBHOOK_REVISION || '1' }}
 
@@ -658,7 +681,13 @@ jobs:
         working-directory: terraform/environments/${{ matrix.environment }}
     env:
       TF_VAR_waf_enable_endpoint_throttles: ${{ vars.WAF_ENABLE_ENDPOINT_THROTTLES || 'true' }}
+      TF_VAR_downloads_github_app_id: ${{ vars.DOWNLOADS_GITHUB_APP_ID || '' }}
+      TF_VAR_downloads_github_installation_id: ${{ vars.DOWNLOADS_GITHUB_INSTALLATION_ID || '' }}
+      TF_VAR_downloads_licenses_github_app_id: ${{ vars.DOWNLOADS_LICENSES_GITHUB_APP_ID || '' }}
+      TF_VAR_downloads_licenses_github_installation_id: ${{ vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID || '' }}
       TF_VAR_runtime_security_monitoring_active: ${{ vars.RUNTIME_SECURITY_MONITORING_ACTIVE == 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_downloads_github_repository_id: ${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID || '' }}
       TF_VAR_project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
       TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
       TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
