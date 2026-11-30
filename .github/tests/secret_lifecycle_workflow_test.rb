@@ -56,14 +56,14 @@ class SecretLifecycleWorkflowTest < Minitest::Test
     end
   end
 
-  def test_unused_app_password_is_removed_and_temporal_compatibility_password_remains
+  def test_application_and_temporal_compatibility_passwords_remain_without_secret_resources
     configuration = File.read(PROD_MAIN_PATH)
 
     %w[app_db_password temporal_db_password].each do |name|
       refute_match(/resource\s+"google_secret_manager_secret"\s+"#{name}"/, configuration)
       refute_match(/resource\s+"google_secret_manager_secret_version"\s+"#{name}"/, configuration)
     end
-    refute_match(/resource\s+"random_password"\s+"app_db"/, configuration)
+    assert_match(/resource\s+"random_password"\s+"app_db"\s*\{[^}]*lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/m, configuration)
     assert_match(/resource\s+"random_password"\s+"temporal_db"/, configuration)
     refute_match(/DB_PASSWORD\s*=/, configuration)
   end

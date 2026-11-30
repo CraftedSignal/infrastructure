@@ -9,10 +9,11 @@ Owner until that recovery check succeeds. The standing-human-access audit must
 continue to fail during this stage; a clean Terraform plan does not close the
 least-privilege finding.
 
-Dedicated [emergency access](breakglass-access.md) is prepared but inactive because
-no emergency directory accounts have been provisioned or verified. Complete its
-identity, alert-delivery and recovery drills before removing existing recovery
-privileges. PAM availability alone is not an independent breakglass path.
+Dedicated [emergency access](breakglass-access.md) has provisioned controls and a
+reported directory sign-in, but alert delivery and GCP recovery drills remain
+unverified. Complete those drills and confirm the current identity and key custody
+before removing existing recovery privileges. PAM availability alone is not an
+independent breakglass path.
 
 The final committed default must become `human_owner_migration_adopt = false`. Applying
 that default to a state that never adopted Owner does **not** remove the live

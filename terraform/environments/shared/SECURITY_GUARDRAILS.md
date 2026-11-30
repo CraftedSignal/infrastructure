@@ -16,7 +16,7 @@ audit evidence, credential inventories, and incident records outside this reposi
 | Organization | Permit internal LBs, classic HTTP(S) and global external managed HTTP(S) LBs | Preserves GKE Ingress and Run frontends. Blocks new public network/proxy TCP/UDP LBs. |
 | Organization | Prohibit new audit-log exemptions | Existing audit configuration remains usable. |
 | Prod project | Explicit SQL authorized-network, external IPv6 and Run ingress guards | Keeps security-module project defaults aligned with the organization baseline. |
-| Prod/shared projects | Enforce project-specific resource-service allowlists | Shared allows GKE image streaming from Artifact Registry but no general Compute, Run or Vertex workloads; prod has no approved BigQuery workloads. Review policy-denied audit logs before changing either allowlist. |
+| Prod/shared projects | Observe project-specific resource-service allowlists before enforcement | The proposed shared list allows GKE image streaming from Artifact Registry but no general Compute, Run or Vertex workloads; the proposed prod list excludes BigQuery. Review policy-denied audit logs before enforcement. |
 
 The existing organization policies for domain sharing, key creation/upload,
 default-SA automatic role grants, uniform bucket access and internal-only
@@ -58,11 +58,12 @@ pre-existing drift. Existing resource addresses are preserved; new policies
 need a live existence check and state import if already managed elsewhere.
 
 Service usage restrictions take effect on existing runtime resources and do not
-disable enabled APIs. The project-specific allowlists are enforced by default
-and mirrored in `dry_run_spec`. Review Policy Denied audit logs across routine
-jobs, deployments, and billing queries before changing the approved service
-sets; the repository's mock plan cannot establish the absence of live dependency
-gaps. Dry-run records include operator API reads as well as workload activity;
+disable enabled APIs. The project-specific allowlists default to observation in
+`dry_run_spec`; the active policy retains the configured denylist until
+`enforce_resource_service_allowlists` is enabled. Review Policy Denied audit
+logs across routine jobs, deployments, and billing queries before enabling the
+allowlists or changing the approved service sets. The repository's mock plan
+cannot establish the absence of live dependency gaps. Dry-run records include operator API reads as well as workload activity;
 because enforcement can deny those reads too, confirm operator inventory needs
 before removing a service from an allowlist.
 Both stages explicitly replace the parent; revisit them if an organization-level

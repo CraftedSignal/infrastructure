@@ -2,7 +2,7 @@
 
 Terraform and Kubernetes configuration for CraftedSignal's production services on Google Cloud. Shared infrastructure provides Artifact Registry and workload federation; production runs the application, Temporal, and Threat Bot on GKE, with private Cloud SQL and supporting Cloud Run services.
 
-This is an operational configuration for our environment. Review project IDs, domains, IAM, billing, resource sizing, and external module inputs before adapting it. Start with the [architecture, deployment, and operations guides](docs/README.md).
+This is an operational configuration for our environment. Review project IDs, domains, IAM, billing, resource sizing, and external module inputs before adapting it. Start with the [architecture diagrams and trust boundaries](docs/architecture.md), or browse the [deployment and operations guides](docs/README.md). For a reusable customer deployment module, see the separate [public Terraform package](https://github.com/CraftedSignal/terraform).
 
 ## Security boundary
 
@@ -72,18 +72,18 @@ approve the resulting changes. See the [Terraform operations guide](docs/terrafo
 GitHub main and its reviewed repository variables are the infrastructure source
 of truth. Use the same inputs for deployment and drift checks, including retained
 registry readers, operator CIDRs and production master authorized networks. Full
-refreshed shared and production plans run after apply attempts and daily; drift
-fails the check and requires reconciliation through source. These checks require
-working GitHub Actions billing and runners. The human-access audit is separate
-and continues to fail while the [PAM migration](docs/human-production-access.md)
+refreshed shared and production plans are configured after apply attempts and
+daily; detected drift fails the check and requires reconciliation through source.
+These checks require working GitHub Actions billing and runners. The human-access
+audit is separate and continues to fail while the [PAM migration](docs/human-production-access.md)
 retains Owner.
 
-[Emergency access](docs/breakglass-access.md) uses one dormant human account and
-remains inactive until its directory identity, hardware-key custody and sign-in/alert drills are
-verified. Shared deployment and drift checks require the same explicit
-`BREAKGLASS_USER_EMAILS` repository variable (`[]` while inactive); activation also
-requires `BREAKGLASS_ALERT_EMAIL` and an authorized-human Terraform bootstrap.
-Routine infrastructure changes use GitHub's existing keyless Terraform service accounts.
+[Emergency access](docs/breakglass-access.md) has provisioned controls and a
+reported directory sign-in, but alert delivery and GCP recovery drills remain
+unverified. Keep the existing recovery privileges until those drills succeed.
+Shared deployment and drift checks must use the same reviewed emergency-account
+inputs; the runbook describes bootstrap and verification. Routine infrastructure
+changes use GitHub's existing keyless Terraform service accounts.
 
 Cloud Armor priority migrations can temporarily exceed its advanced-rule quota
 because the provider adds new priorities before deleting old ones. If that

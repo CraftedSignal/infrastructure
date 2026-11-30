@@ -18,12 +18,20 @@ class CiPrivateIdentityInputsTest < Minitest::Test
       "terraform-prod" => %w[HUMAN_OPERATOR_EMAIL GMAIL_DELEGATED_SUBJECT],
       "drift" => INPUTS.values
     }.each do |job, required|
-      environment = workflow.dig("jobs", job, "env")
+      job_definition = workflow.fetch("jobs").fetch(job)
+      step_name = job == "drift" ? "Check full refreshed Terraform drift" : "Terraform Plan"
+      matching_steps = job_definition.fetch("steps").select { |step| step["name"] == step_name }
+      assert_equal 1, matching_steps.length, "#{job} must have one #{step_name} step"
+      environment = matching_steps.first.fetch("env")
       INPUTS.each do |input, secret|
+        refute job_definition.fetch("env", {}).key?(input), "#{job} must not expose #{input} to every step"
         if required.include?(secret)
           assert_equal "${{ secrets.#{secret} }}", environment.fetch(input), "#{job} must mask private identity inputs"
         else
           refute environment.key?(input), "#{job} should receive only the private identity inputs it uses"
+        end
+        job_definition.fetch("steps").reject { |step| step.equal?(matching_steps.first) }.each do |step|
+          refute step.fetch("env", {}).key?(input), "#{job} should confine #{input} to #{step_name}"
         end
       end
     end

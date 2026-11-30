@@ -4,7 +4,6 @@ region               = "europe-west1"
 github_repo          = "CraftedSignal/infrastructure"
 org_id               = "YOUR_ORGANIZATION_ID"
 billing_account      = "YOUR_BILLING_ACCOUNT_ID"
-ironpeak_customer_id = "Cxxxxxxxx"
 
 # Required private identity inputs (examples only; configure the actual values outside Git).
 human_operator_email = "operator@reserved.example"

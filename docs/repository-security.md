@@ -88,6 +88,35 @@ Terraform state and saved plans can contain confidential data even when Terrafor
 
 Review and remove historical Actions logs/artifacts and sensitive PR copies before any visibility transition. Previously private logs become public when a repository is public. New guards do not sanitize existing runs, artifacts, clones, or GitHub-retained refs. Publication remains blocked while historical credentials, their rotation, retained copies, or the private execution migration are unresolved.
 
+## Controller migration acceptance criteria
+
+The private controller is still to be built and verified. Its migration must
+cover infrastructure plan/apply and drift checks, application and Threat Bot
+release paths, KMS cleanup, Cloud SQL backup checks, and runtime-security jobs.
+Move authenticated review separately if it remains useful. Credential-free PR
+checks stay in the source repository. A private controller needs a working runner
+and billing arrangement of its own; public source checks do not establish that
+private jobs can run.
+
+The controller's workflow revision and the infrastructure source revision are
+different identities. Verify the exact reviewed source commit and required checks
+before granting cloud credentials, then check out that immutable source commit.
+Do not substitute the controller's `github.sha` for the source SHA: current
+release records, Threat Bot provenance, KMS image labels, and checks use that
+value to bind artifacts to infrastructure source. Validate every such reference
+and every cross-repository trigger during migration. A public source commit must
+not be able to select or change the privileged controller workflow itself.
+
+Update both GitHub and GCP trust: repository and owner IDs, private visibility,
+trusted refs, workflow-specific federation bindings, and VPC Service Controls
+principals must identify the new execution boundary. Preserve least privilege
+and all required inputs in private storage. Maintain one serialization boundary
+for all production mutations; same-named GitHub concurrency groups in separate
+repositories do not coordinate. The migration must exercise application and
+Threat Bot release validation, shared/prod planning, backup checks, monitoring,
+and emergency recovery with retained private evidence before the source-side
+execution path is removed. Do not declare a successful migration from a copied
+workflow or a syntax check alone.
 
 ## Publication freeze and retained copies
 

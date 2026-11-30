@@ -6,7 +6,7 @@ Verify the settings and backup policy of your environment before relying on them
 
 | Guide | Contents |
 | --- | --- |
-| [Architecture](architecture.md) | Projects, networking, workloads, and storage |
+| [Architecture](architecture.md) | System and release diagrams, data boundaries, and repository scope |
 | [Deployment](deployment.md) | Prerequisites, reviewed releases, and rollback |
 | [Security](security.md) | Identity, secrets, encryption, and disclosure controls |
 | [Repository controls](repository-security.md) | GitHub settings, private execution, and publication gates |
