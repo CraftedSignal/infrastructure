@@ -879,7 +879,15 @@ resource "google_monitoring_alert_policy" "binary_auth_denial" {
         resource.type="k8s_cluster"
         AND log_id("cloudaudit.googleapis.com%2Factivity")
         AND protoPayload.response.status="Failure"
-        AND protoPayload.response.message=~"denied by"
+        AND (
+          protoPayload.methodName="io.k8s.core.v1.pods.create"
+          OR protoPayload.methodName="io.k8s.core.v1.pods.update"
+        )
+        AND (
+          protoPayload.response.message:"Binary Authorization"
+          OR protoPayload.response.message:"imagepolicywebhook.image-policy.k8s.io"
+          OR protoPayload.response.message:"image policy webhook backend denied"
+        )
       EOT
 
       label_extractors = {
