@@ -130,6 +130,9 @@ Security references: [Google enterprise foundations blueprint](https://docs.clou
 
 ## Preventing secret publication
 
+For a local Gitleaks scan, run `gitleaks git --config .github/.gitleaks.toml .`.
+The repository's Git hook and CI secret scan use TruffleHog.
+
 Install the local guard before pushing from a new clone:
 
 ```bash

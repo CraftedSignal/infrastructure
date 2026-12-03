@@ -31,7 +31,7 @@ MAX_HISTORY_ENTRIES = 1000000
 MAX_HISTORY_PATH_BYTES = 4096
 HISTORY_SECONDS = 60
 
-# These narrow paths match .gitleaks.toml/.gitignore. Examples such as
+# These narrow paths match .github/.gitleaks.toml and .gitignore. Examples such as
 # terraform.tfvars.example and .env.example remain public source material.
 PRIVATE_PATH = re.compile(
     r'(^|/)([^/]*\.tfstate(\.[^/]*)?|[^/]*\.tfplan(\.[^/]*)?|tfplan(\.[^/]*)?|'
