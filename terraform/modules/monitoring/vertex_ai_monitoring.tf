@@ -53,16 +53,16 @@ resource "google_monitoring_alert_policy" "vertex_ai_throttling" {
   combiner     = "OR"
 
   conditions {
-    display_name = "HTTP 429 model responses in 5 minutes"
+    display_name = "At least five HTTP 429 model responses in 15 minutes"
 
     condition_threshold {
       filter          = "${local.vertex_publisher_invocations_filter} AND metric.labels.response_code=\"429\""
       comparison      = "COMPARISON_GT"
-      threshold_value = 0
+      threshold_value = 4
       duration        = "0s"
 
       aggregations {
-        alignment_period     = "300s"
+        alignment_period     = "900s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
@@ -78,7 +78,44 @@ resource "google_monitoring_alert_policy" "vertex_ai_throttling" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Vertex AI returned HTTP 429 responses. Check model and project quotas, the model's regional availability, and request concurrency; apply client backoff and review Vertex AI Model observability. A single event is warning-level; sustained quota pressure should be investigated."
+    content   = "Vertex AI returned at least five HTTP 429 responses in 15 minutes. Check model and project quotas, regional availability, and request concurrency; apply client backoff and review Vertex AI Model observability. A separate alert reports TI-bot requests that still return 429 after their retries."
+  }
+}
+
+resource "google_monitoring_alert_policy" "ti_bot_vertex_retry_exhausted" {
+  project      = var.project_id
+  display_name = "TI-bot Vertex AI throttling after retries (${var.environment})"
+  severity     = "ERROR"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "TI-bot online request returned 429 after retries"
+
+    condition_matched_log {
+      filter = <<-EOT
+        resource.type="k8s_container"
+        AND resource.labels.namespace_name="ti-bot"
+        AND resource.labels.container_name="ti-bot"
+        AND jsonPayload.msg="llm usage"
+        AND jsonPayload.mode="online"
+        AND jsonPayload.http_status=429
+      EOT
+    }
+  }
+
+  notification_channels = local.critical_alert_channels
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "3600s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "A TI-bot online Vertex AI request still returned HTTP 429 after client retries. Check the matching llm usage log for the model and stage, then review quota, regional capacity, concurrency, and backoff. Do not retry failed work without reviewing retained checkpoints."
   }
 }
 
