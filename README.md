@@ -4,6 +4,45 @@ Terraform and Kubernetes configuration for CraftedSignal's production services o
 
 This is an operational configuration for our environment. Review project IDs, domains, IAM, billing, resource sizing, and external module inputs before adapting it. Start with the [architecture diagrams and trust boundaries](docs/architecture.md), or browse the [deployment and operations guides](docs/README.md). For a reusable customer deployment module, see the separate [public Terraform package](https://github.com/CraftedSignal/terraform).
 
+## Architecture
+
+```mermaid
+flowchart TB
+    users[Customers and users] --> edge[HTTPS front doors and Cloud Armor]
+    sources[Public threat sources] --> bot
+
+    subgraph shared[Shared project]
+        registry[Artifact Registry]
+    end
+
+    subgraph prod[Production project]
+        edge --> app
+        edge --> services[Cloud Run: error reporting and feed notifier]
+
+        subgraph gke[GKE Autopilot]
+            app[Application] --> temporal[Temporal]
+            workers[Background workers] --> temporal
+            bot[Threat Bot]
+        end
+
+        app --> sql[(Private Cloud SQL)]
+        workers --> sql
+        temporal --> sql
+        bot --> disk[(Persistent Disk: SQLite)]
+        bot --> vertex[Vertex AI: EU location]
+    end
+
+    registry -. image pulls .-> gke
+    registry -. image pulls .-> services
+    bot --> feed[Public threat feed]
+```
+
+This overview shows the configured service relationships. The HTTPS front doors
+have separate backends; Cloud SQL holds the application and Temporal databases.
+Protected main workflows use short-lived federation for deployment; Terraform
+state and plans stay confidential. See the [architecture guide](docs/architecture.md)
+for backup paths, data boundaries, and the deployment flow.
+
 ## Security boundary
 
 Terraform state, plans, variable values, credentials, and operational evidence are confidential. Keep them in controlled private storage. Terraform's `sensitive` flag and GitHub masking do not make arbitrary logs or plan files safe to publish.
@@ -55,6 +94,21 @@ Production mock tests run in a disposable copy of tracked files with Google cred
 The production and shared roots commit provider versions and checksums for Linux CI and Apple Silicon. Review lockfile changes with dependency updates; CI refuses uncommitted provider selections.
 
 CI validates production and shared Terraform with the backend disabled, checks the production chart and workflow syntax, and runs the regression suite. Repository and history scanners report counts only; they do not publish raw findings.
+
+## Infrastructure releases
+
+Successful pushes to `main` automatically publish a versioned source snapshot
+after all CI validation jobs and required repository checks pass for that exact
+commit. The first release is `v0.1.0`; later snapshots increment the highest
+stable version's patch number and include generated GitHub release notes.
+Pull requests and manual CI dispatches do not publish releases.
+
+Publication is serialized. Rerunning CI for an already released commit does not
+create another version. Superseded commits are skipped when `main` advances
+before publication; the current main push supplies the next snapshot. A failed
+publishing job can be retried from its original main-push
+run. Releases contain the tracked source configuration; production deployment
+and verification follow the separate operations and application release flows.
 
 ## Private operations
 

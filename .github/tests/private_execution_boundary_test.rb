@@ -43,6 +43,12 @@ class PrivateExecutionBoundaryTest < Minitest::Test
           assert_includes condition, "github.repository_id == '1477651392'"
           assert_includes condition, "github.repository_owner_id == '217312886'"
           assert_includes condition, "github.ref == 'refs/heads/main'"
+        elsif File.basename(file) == "ci.yml" && name == "release"
+          ["github.repository == 'CraftedSignal/infrastructure'", "github.repository_id == '1477651392'",
+           "github.repository_owner_id == '217312886'", "github.ref == 'refs/heads/main'",
+           "github.event_name == 'push'"].each { |guard| assert_includes condition, guard }
+          assert_equal({"contents" => "write", "checks" => "read"}, permissions)
+          refute_match(/secrets\.|id-token/, job.to_s)
         else
           assert_match(/\Agithub\.event\.repository\.private == true && \(.+\)\z/, condition,
                        "#{file}/#{name}: private visibility must guard the whole job")
