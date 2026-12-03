@@ -1,0 +1,49 @@
+mock_provider "google" {
+  override_during = plan
+}
+
+variables {
+  project_id            = "craftedsignal-test"
+  region                = "europe-west1"
+  storage_kms_key_id    = "projects/craftedsignal-test/locations/europe-west1/keyRings/test/cryptoKeys/test"
+  environment           = "prod"
+  app_domain            = "app.example.com"
+  slack_channel         = "#alerts-prod"
+  slack_token           = "test-token"
+  slack_token_revision  = "1"
+  notification_channels = ["projects/craftedsignal-test/notificationChannels/existing"]
+}
+
+run "denied_audit_events_are_retained_and_alerted" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      strcontains(google_logging_project_exclusion.default_data_access.filter, "protoPayload.status.code=7"),
+      strcontains(google_logging_project_sink.audit_logs.filter, "protoPayload.status.code=7"),
+      strcontains(google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter, "protoPayload.status.code=7"),
+      strcontains(google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter, "GKE Warden constraints violations"),
+    ])
+    error_message = "Denied audit records must be retained and monitored, including Warden and permission-denied responses."
+  }
+}
+
+run "only_live_allowed_org_policy_dry_runs_are_excluded_from_alerts" {
+  command = plan
+
+  assert {
+    condition = strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "AND NOT (LOG_ID(\"cloudaudit.googleapis.com/policy\") AND protoPayload.metadata.\"@type\"=\"type.googleapis.com/google.cloud.audit.OrgPolicyDryRunAuditMetadata\" AND protoPayload.metadata.dryRunResult=\"DENIED\" AND protoPayload.metadata.liveResult=\"ALLOWED\")"
+    )
+    error_message = "The alert must exclude only org-policy dry runs whose live result is allowed."
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(google_logging_project_exclusion.default_data_access.filter, "OrgPolicyDryRunAuditMetadata"),
+      !strcontains(google_logging_project_sink.audit_logs.filter, "OrgPolicyDryRunAuditMetadata"),
+    ])
+    error_message = "Alert noise filtering must not change audit log retention."
+  }
+}

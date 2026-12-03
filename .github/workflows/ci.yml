@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression-tests:
+    name: Manifest and workflow validation
+    needs: terraform-security-modules
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require module security tests
+        env:
+          SECURITY_MODULE_RESULT: ${{ needs.terraform-security-modules.result }}
+        run: test "$SECURITY_MODULE_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
+        with:
+          version: v3.14.0
+      - name: Lint production chart
+        run: |
+          for environment in prod; do
+            helm lint k8s/charts/craftedsignal --strict \
+              -f "k8s/charts/craftedsignal/values-${environment}.yaml"
+          done
+      - name: Test rendered workloads without cluster access
+        run: |
+          bash k8s/tests/eu-vertex.sh
+          bash k8s/tests/pod-security-restricted.sh
+          bash k8s/tests/prod-cost-optimizations.sh
+      - name: Run repository regression tests
+        run: |
+          ruby -e 'Dir[".github/tests/*_test.rb"].sort.each { |file| require File.expand_path(file) }'
+          python3 -m unittest discover -s .github/tests -p '*_test.py'
+          python3 -m unittest discover -s .github/tests -p 'test_*.py'
+          python3 -m unittest discover -s tools/runtime-security -p 'test_*.py'
+      - name: Test workload network boundaries without cluster access
+        run: |
+          python3 -m venv "$RUNNER_TEMP/network-tests"
+          "$RUNNER_TEMP/network-tests/bin/python" -m pip install -r k8s/tests/requirements-network.txt
+          export PATH="$RUNNER_TEMP/network-tests/bin:$PATH"
+          bash k8s/tests/workload-network-boundaries.sh
+      - name: Set up Terraform for runtime permission tests
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: 1.15.5
+          terraform_wrapper: false
+      - name: Test runtime scanner permissions without cloud access
+        run: |
+          terraform fmt -check -recursive tools/runtime-security/terraform
+          for scanner_module in tools/runtime-security/terraform tools/runtime-security/terraform/kubernetes; do
+            terraform -chdir="$scanner_module" init -backend=false -input=false
+            terraform -chdir="$scanner_module" validate -no-color
+            terraform -chdir="$scanner_module" test -no-color
+          done
+      - name: Set up Go for tool tests
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: tools/kms-version-cleanup/go.mod
+          cache: false
+      - name: Test the KMS version cleanup tool
+        working-directory: tools/kms-version-cleanup
+        env:
+          GOWORK: "off"
+        run: go test ./...
+      - name: Validate workflow syntax
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
+  terraform:
+    name: Terraform validation (${{ matrix.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [prod, shared]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: 1.15.5
+          terraform_wrapper: false
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive terraform
+      - name: Initialize providers without production state
+        working-directory: terraform/environments/${{ matrix.environment }}
+        run: terraform init -backend=false -input=false -lockfile=readonly
+      - name: Validate Terraform configuration
+        working-directory: terraform/environments/${{ matrix.environment }}
+        run: terraform validate -no-color
+      - name: Reject deprecated IAP OAuth resources
+        if: ${{ matrix.environment == 'prod' }}
+        run: bash k8s/tests/iap-oauth-deprecation.sh
+      - name: Test shared security defaults without cloud access
+        if: ${{ matrix.environment == 'shared' }}
+        working-directory: terraform/environments/shared
+        run: terraform test -no-color
+      # Terraform cannot mock providers that define ephemeral resources, even
+      # when a test overrides their module. Preserve the real production
+      # validate above; run its mock assertions in a disposable tracked-source
+      # copy with credential inputs replaced by a test-only stub.
+      - name: Test production security defaults without cloud access
+        if: ${{ matrix.environment == 'prod' }}
+        run: python3 .github/scripts/test-prod-terraform.py
+
+  # Child-module test files are not run by either environment root's tests.
+  terraform-security-modules:
+    name: Terraform security module (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, downloads, kms-version-cleanup, networking]
+    defaults:
+      run:
+        working-directory: terraform/modules/${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: 1.15.5
+          terraform_wrapper: false
+      - name: Test IAM, runtime image ownership, and WAF security without cloud access
+        run: |
+          # Reuse reviewed provider versions; init updates only module-specific
+          # constraints/unused entries in this runner-local copy. Do not upgrade.
+          cp "$GITHUB_WORKSPACE/terraform/environments/shared/.terraform.lock.hcl" .terraform.lock.hcl
+          terraform init -backend=false -input=false
+          terraform validate -no-color
+          terraform test -no-color

@@ -1,0 +1,92 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vacuum-analyze
+  namespace: craftedsignal
+  labels:
+    app: vacuum-analyze
+spec:
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: vacuum-analyze
+    spec:
+      serviceAccountName: craftedsignal
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres-client
+          image: docker.io/library/postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for Cloud SQL Proxy..."
+              for i in $(seq 1 60); do
+                if pg_isready -h 127.0.0.1 -p 5432 -q; then
+                  echo "Proxy ready"
+                  break
+                fi
+                sleep 1
+              done
+              echo "Running VACUUM ANALYZE..."
+              psql -h 127.0.0.1 -p 5432 -U "${DB_USER}" -d "${DB_NAME}" -c "VACUUM ANALYZE;"
+              echo "VACUUM ANALYZE completed"
+          env:
+            - name: DB_USER
+              value: "craftedsignal-app@craftedsignal-prod.iam"
+            - name: DB_NAME
+              value: "craftedsignal"
+            - name: PGHOST
+              value: "127.0.0.1"
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: "craftedsignal"
+            - name: PGUSER
+              value: "craftedsignal-app@craftedsignal-prod.iam"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.1@sha256:c01857183fd88d7f4366500f8f89e79206d5dba596d1b4eada8974082c162000
+          args:
+            - "--structured-logs"
+            - "--port=5432"
+            - "--private-ip"
+            - "--auto-iam-authn"
+            - "craftedsignal-prod:europe-west1:craftedsignal-prod"
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

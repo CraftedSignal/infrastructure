@@ -1,0 +1,76 @@
+name: Scan and mirror the released Threat Bot image
+description: Copy the complete GHCR image to Artifact Registry without rebuilding or changing its digest
+inputs:
+  source-image:
+    description: Immutable released GHCR digest reference
+    required: true
+  target-image:
+    description: Stable version tag in the canonical Artifact Registry repository
+    required: true
+  report-name:
+    description: Protected runner-local scan report identifier
+    required: true
+outputs:
+  image-digest:
+    description: Verified identical source and destination digest
+    value: ${{ steps.mirror.outputs.image-digest }}
+  digest-image:
+    description: Immutable Artifact Registry reference
+    value: ${{ steps.mirror.outputs.digest-image }}
+runs:
+  using: composite
+  steps:
+    - name: Require immutable canonical registry identities
+      id: source
+      shell: bash
+      env:
+        SOURCE_IMAGE: ${{ inputs.source-image }}
+        TARGET_IMAGE: ${{ inputs.target-image }}
+      run: |
+        set -euo pipefail
+        [[ "$SOURCE_IMAGE" =~ ^ghcr\.io/craftedsignal/threat-bot@sha256:[0-9a-f]{64}$ ]] || exit 1
+        [[ "$TARGET_IMAGE" =~ ^europe-west1-docker\.pkg\.dev/craftedsignal-shared/craftedsignal/threat-bot:v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+
+    - name: Scan exact released digest before registry write
+      uses: ./.github/actions/scan-image
+      with:
+        image-ref: ${{ inputs.source-image }}
+        report-name: ${{ inputs.report-name }}
+
+    - name: Preserve and verify the upstream digest
+      id: mirror
+      shell: bash
+      env:
+        SOURCE_IMAGE: ${{ inputs.source-image }}
+        TARGET_IMAGE: ${{ inputs.target-image }}
+        REGISTRY_COPY_METADATA: ${{ runner.temp }}/threat-bot-registry-copy.json
+        REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        set -euo pipefail
+        readonly SOURCE_IMAGE TARGET_IMAGE
+        digest="${SOURCE_IMAGE##*@}"
+        umask 077
+        copy_image() {
+          docker buildx imagetools create --prefer-index=false --tag "$TARGET_IMAGE" --metadata-file "$REGISTRY_COPY_METADATA" "$SOURCE_IMAGE"
+        }
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          copy_image
+        elif ! copy_image >/dev/null 2>&1; then
+          echo '::error::Image mirroring failed; inspect privately.' >&2
+          exit 1
+        fi
+        mirrored="$(python3 - "$REGISTRY_COPY_METADATA" <<'PY'
+        import json
+        import sys
+
+        with open(sys.argv[1], encoding="utf-8") as metadata_file:
+            metadata = json.load(metadata_file)
+        digest = metadata.get("containerimage.descriptor", {}).get("digest")
+        if not isinstance(digest, str):
+            raise SystemExit("registry copy did not report an image digest")
+        print(digest)
+        PY
+        )"
+        test "$mirrored" = "$digest" || { echo '::error::Artifact Registry digest differs from the released GHCR image'; exit 1; }
+        echo "image-digest=$digest" >> "$GITHUB_OUTPUT"
+        echo "digest-image=${TARGET_IMAGE%:*}@$digest" >> "$GITHUB_OUTPUT"

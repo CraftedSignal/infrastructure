@@ -1,0 +1,243 @@
+"""Exercise published release identity and digest preservation without cloud access."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / ".github/scripts/threat-bot-release.py"
+GHCR = "ghcr.io/craftedsignal/threat-bot"
+AR = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
+
+
+def run_cli(*args, **kwargs):
+    # CLI assertions inspect stdout; do not write into the parent Actions step.
+    env = os.environ.copy()
+    env.pop("GITHUB_OUTPUT", None)
+    return subprocess.run(*args, env=env, **kwargs)
+
+
+class GHCRReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.config = self.root / "config.yaml"
+        self.config.write_text("reviewed production config\n")
+        self.revision = "a" * 40
+        self.digest = "sha256:" + "b" * 64
+        self.record = {
+            "schema_version": 1, "repository": "CraftedSignal/threat-bot",
+            "version": "v0.1.0", "revision": self.revision,
+            "image": GHCR + "@" + self.digest, "image_digest": self.digest,
+            "platform": "linux/amd64", "workflow": ".github/workflows/release.yml",
+        }
+        self.inspection = {
+            "Digest": self.digest, "Architecture": "amd64", "Os": "linux",
+            "Labels": {"org.opencontainers.image.source": "https://github.com/CraftedSignal/threat-bot",
+                       "org.opencontainers.image.revision": self.revision,
+                       "org.opencontainers.image.version": "v0.1.0"},
+        }
+        self.bundle = self.root / "candidate"
+
+    def capture(self, *, success=True):
+        record, inspection = self.root / "release-record.json", self.root / "inspection.json"
+        record.write_text(json.dumps(self.record))
+        inspection.write_text(json.dumps(self.inspection))
+        result = run_cli([
+            "python3", str(SCRIPT), "capture-ghcr", "--release-record", str(record),
+            "--inspection", str(inspection), "--version", "v0.1.0", "--source-sha", self.revision,
+            "--config", str(self.config), "--bundle", str(self.bundle),
+            "--infrastructure-sha", "c" * 40, "--run-id", "123",
+        ], text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def test_docker_inspection_normalizes_the_exact_immutable_release_reference(self):
+        raw = self.root / "docker-inspection.json"
+        normalized = self.root / "inspection.json"
+        raw.write_text(json.dumps([{
+            "Architecture": "amd64", "Os": "linux", "Config": {"Labels": self.inspection["Labels"]},
+        }]))
+        command = ["python3", str(SCRIPT), "normalize-docker-inspection", "--image",
+                   self.record["image"], "--inspection", str(raw), "--output", str(normalized)]
+        result = run_cli(command, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(normalized.read_text()), {
+            "Name": GHCR, **self.inspection,
+        })
+
+        normalized.unlink()
+        command[command.index(self.record["image"])] = "ghcr.io/attacker/threat-bot@" + self.digest
+        result = run_cli(command, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(normalized.exists())
+
+    def test_capture_binds_published_version_revision_and_digest_without_rebuilding(self):
+        self.capture()
+        candidate = json.loads((self.bundle / "candidate.json").read_text())
+        self.assertEqual(candidate["schema_version"], 2)
+        self.assertEqual(candidate["upstream"], self.record)
+        self.assertEqual(candidate["source"], {"repository": "CraftedSignal/threat-bot", "sha": self.revision})
+        self.assertEqual(candidate["config_sha256"], hashlib.sha256(self.config.read_bytes()).hexdigest())
+        self.assertNotIn("docker", candidate, "Importer must not claim it built this image")
+
+    def test_unknown_upstream_fields_never_enter_candidate_or_proposal(self):
+        marker = "PRIVATE-UNEXPECTED-RELEASE-FIELD"
+        self.record["unexpected"] = {"nested": marker}
+        self.capture()
+        candidate_path = self.bundle / "candidate.json"
+        candidate = json.loads(candidate_path.read_text())
+        self.assertNotIn("unexpected", candidate["upstream"])
+        self.assertNotIn(marker, candidate_path.read_text())
+        candidate["upstream"]["unexpected"] = marker
+        candidate_path.write_text(json.dumps(candidate))
+        output = self.root / "proposal"
+        command = ["python3", str(SCRIPT), "propose", "--candidate", str(candidate_path),
+                   "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--output-directory", str(output),
+                   "--digest", self.digest]
+        result = run_cli(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in output.iterdir():
+            self.assertNotIn(marker, path.read_text())
+
+    def test_capture_rejects_wrong_release_identity_or_mutated_oci_image(self):
+        cases = [("version", "v0.2.0"), ("revision", "d" * 40),
+                 ("repository", "CraftedSignal/ti-bot"), ("image_digest", "sha256:" + "e" * 64),
+                 ("image", GHCR + ":latest"), ("platform", "linux/arm64"),
+                 ("workflow", ".github/workflows/untrusted.yml")]
+        for key, value in cases:
+            with self.subTest(key=key):
+                old = self.record[key]
+                self.record[key] = value
+                self.capture(success=False)
+                self.record[key] = old
+        for key in self.inspection["Labels"]:
+            with self.subTest(label=key):
+                old = self.inspection["Labels"][key]
+                self.inspection["Labels"][key] = "unexpected"
+                self.capture(success=False)
+                self.inspection["Labels"][key] = old
+        for key, value in (("Digest", "sha256:" + "e" * 64), ("Architecture", "arm64"), ("Os", "windows")):
+            with self.subTest(inspection=key):
+                old = self.inspection[key]
+                self.inspection[key] = value
+                self.capture(success=False)
+                self.inspection[key] = old
+        self.assertFalse(self.bundle.exists())
+
+    def test_proposal_and_committed_pin_keep_exact_upstream_digest(self):
+        self.capture()
+        manifest = self.root / "deployment.yaml"
+        manifest.write_bytes((ROOT / "k8s/threat-bot/deployment.yaml").read_bytes())
+        record = self.root / "release-prod.json"
+        record.write_bytes((ROOT / "k8s/threat-bot/release-prod.json").read_bytes())
+        output = self.root / "proposal"
+        base = ["python3", str(SCRIPT)]
+        args = ["propose", "--candidate", str(self.bundle / "candidate.json"),
+                "--config", str(self.config), "--manifest", str(manifest), "--record", str(record),
+                "--output-directory", str(output), "--digest", self.digest]
+        result = run_cli(base + args, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        proposal = json.loads((output / "release-prod.json").read_text())
+        self.assertEqual(proposal["image"], {"repository": AR, "digest": self.digest})
+        pin = ["validate-pin", "--require-canonical", "--require-ghcr", "--config", str(self.config),
+               "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json")]
+        result = run_cli(base + pin, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("digest_image=" + AR + "@" + self.digest, result.stdout)
+        proposal["image"]["digest"] = "sha256:" + "f" * 64
+        (output / "release-prod.json").write_text(json.dumps(proposal))
+        (output / "deployment.yaml").write_text((output / "deployment.yaml").read_text().replace(self.digest, "sha256:" + "f" * 64))
+        result = run_cli(base + pin, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, "Even a matching manifest/record cannot substitute upstream bytes")
+
+    def test_proposal_sets_missing_and_refreshes_old_pod_version_then_pin_rejects_tampering(self):
+        self.capture()
+        original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        original = re.sub(r"^        app\.kubernetes\.io/version:.*\n", "", original, flags=re.M)
+        anchor = "      labels:\n        app.kubernetes.io/name: ti-bot\n"
+        self.assertEqual(original.count(anchor), 1)
+        manifest, record = self.root / "deployment.yaml", self.root / "release-prod.json"
+        record.write_bytes((ROOT / "k8s/threat-bot/release-prod.json").read_bytes())
+        for index, old in enumerate((None, "e" * 40)):
+            with self.subTest(previous_pod_version=old):
+                before = original if old is None else original.replace(anchor, anchor + '        app.kubernetes.io/version: "' + old + '"\n')
+                manifest.write_text(before)
+                output = self.root / ("label-proposal-" + str(index))
+                result = run_cli(["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                                         "--config", str(self.config), "--manifest", str(manifest), "--record", str(record),
+                                         "--output-directory", str(output), "--digest", self.digest], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                proposed = output / "deployment.yaml"
+                correct = proposed.read_text()
+                line = '        app.kubernetes.io/version: "' + self.revision + '"\n'
+                self.assertEqual(correct.count(line), 1)
+                self.assertEqual(manifest.read_text(), before, "Proposal must not edit its input manifest")
+                check = ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr", "--config", str(self.config),
+                         "--manifest", str(proposed), "--record", str(output / "release-prod.json")]
+                self.assertEqual(run_cli(check, capture_output=True).returncode, 0)
+                replacements = ("", line.replace(self.revision, "f" * 40), line + line, line.replace("        ", "      ", 1),
+                                line + "        app.kubernetes.io/version: " + "f" * 40 + "\n",
+                                line + "        app.kubernetes.io/version: '" + "f" * 40 + "'\n",
+                                line + "        'app.kubernetes.io/version': " + "f" * 40 + "\n",
+                                line + '        "app.kubernetes.io/version": "' + "f" * 40 + '"\n',
+                                line + '        "app.kubernetes.io/vers\\u0069on": "' + "f" * 40 + '"\n',
+                                line + "\n        app.kubernetes.io/version: " + "f" * 40 + "\n")
+                damaged_manifests = [correct.replace(line, replacement) for replacement in replacements]
+                # A Deployment metadata label cannot stand in for the pod label.
+                damaged_manifests.append(correct.replace(line, "").replace("  labels:\n", '  labels:\n    app.kubernetes.io/version: "' + self.revision + '"\n', 1))
+                for damage, damaged in zip(("missing", "wrong", "duplicate", "misindented", "unquoted-value-duplicate", "single-quoted-value-duplicate",
+                                            "single-quoted-key-duplicate", "double-quoted-key-duplicate", "escaped-key-duplicate", "blank-separated-duplicate", "deployment-only"), damaged_manifests):
+                    with self.subTest(tampered_label=damage):
+                        proposed.write_text(damaged)
+                        rejected = run_cli(check, capture_output=True, text=True)
+                        self.assertNotEqual(rejected.returncode, 0)
+                        self.assertNotIn("digest_image=", rejected.stdout)
+
+    def test_sealed_metadata_rejects_tampering_before_cloud_authentication(self):
+        self.capture()
+        checksum = hashlib.sha256((self.bundle / "checksums.sha256").read_bytes()).hexdigest()
+        args = ["python3", str(SCRIPT), "verify", "--bundle", str(self.bundle),
+                "--checksums-sha256", checksum, "--source-sha", self.revision,
+                "--infrastructure-sha", "c" * 40, "--image-id", self.digest]
+        self.assertEqual(run_cli(args, capture_output=True).returncode, 0)
+        (self.bundle / "candidate.json").write_text((self.bundle / "candidate.json").read_text() + " ")
+        self.assertNotEqual(run_cli(args, capture_output=True).returncode, 0)
+
+    def test_resolve_rejects_untrusted_references_before_oci_access(self):
+        record = self.root / "release-record.json"
+        record.write_text(json.dumps(self.record))
+        args = ["python3", str(SCRIPT), "resolve-ghcr", "--release-record", str(record),
+                "--version", "v0.1.0", "--source-sha", self.revision]
+        result = run_cli(args, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ghcr_image=" + GHCR + "@" + self.digest, result.stdout)
+        self.record["image"] = "attacker.example/payload:latest"
+        record.write_text(json.dumps(self.record))
+        result = run_cli(args, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_runner_output_file_is_not_used_by_cli_fixture(self):
+        output = self.root / "runner-output"
+        output.write_text("existing\n")
+        record = self.root / "release-record.json"
+        record.write_text(json.dumps(self.record))
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+            result = run_cli(["python3", str(SCRIPT), "resolve-ghcr", "--release-record", str(record),
+                              "--version", "v0.1.0", "--source-sha", self.revision],
+                             text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ghcr_image=" + GHCR + "@" + self.digest, result.stdout)
+        self.assertEqual("existing\n", output.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

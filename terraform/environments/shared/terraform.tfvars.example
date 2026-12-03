@@ -1,0 +1,11 @@
+# Copy this file to terraform.tfvars and fill in actual values
+project_id           = "craftedsignal-shared"
+region               = "europe-west1"
+github_repo          = "CraftedSignal/infrastructure"
+org_id               = "YOUR_ORGANIZATION_ID"
+billing_account      = "YOUR_BILLING_ACCOUNT_ID"
+
+# Required private identity inputs (examples only; configure the actual values outside Git).
+human_operator_email = "operator@reserved.example"
+billing_administrator_email = "billing-admin@reserved.example"
+billing_alert_email = "billing-alerts@reserved.example"

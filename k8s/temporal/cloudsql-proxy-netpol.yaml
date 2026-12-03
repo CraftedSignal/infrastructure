@@ -1,0 +1,99 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudsql-proxy-egress
+  namespace: temporal-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudsql-proxy
+  policyTypes:
+    - Egress
+    - Ingress
+  egress:
+    # GKE metadata server — Workload Identity token mint
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+        - protocol: TCP
+          port: 8080
+    # SQL Admin API has dynamic public addresses. Restrict to public HTTPS;
+    # a fixed Google API VIP would require a separately reviewed DNS change.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - protocol: TCP
+          port: 443
+    # Observed NodeLocal DNSCache and labeled kube-dns fallback only.
+    - to:
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - ipBlock:
+            cidr: 10.8.0.10/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Cloud SQL Auth Proxy tunnel to the single private instance.
+    - to:
+        - ipBlock:
+            cidr: 10.98.0.2/32
+      ports:
+        - protocol: TCP
+          port: 3307
+  ingress:
+    # Temporal pods consume the proxy on 5432
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: temporal
+              app.kubernetes.io/instance: temporal
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [frontend, history, matching, worker]
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: temporal-schema-update
+      ports:
+        - protocol: TCP
+          port: 5432
+    # GMP scrape (metrics + health)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gke-gmp-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: collector
+      ports:
+        - protocol: TCP
+          port: 9090

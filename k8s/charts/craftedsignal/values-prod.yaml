@@ -1,0 +1,268 @@
+# Production environment values for craftedsignal
+# Inherits from values.yaml - only override what's different
+
+# Production image (digest-based for immutability)
+# Update the digest for each deployment to ensure reproducible releases
+# Source: CraftedSignal/platform@7e87b59f2ec317a357bad637b1a549915dd2dc71
+image:
+  digest: "sha256:696825d2ace442e751afe3e422c70189843c68313b86042344949fb15c434b74"
+
+# Share reliable confidential capacity with Temporal. A separate Spot class
+# kept lightly loaded nodes alive even when the reliable pool had free capacity.
+nodeSelector:
+  cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+# Explicit, so Helm owns the whole list: the same toleration Autopilot injects
+# for the ComputeClass. Stale entries added outside Helm (a gke-spot toleration
+# from an old Spot affinity, which capped grace at 25s) are replaced on upgrade.
+tolerations:
+  - key: cloud.google.com/compute-class
+    operator: Equal
+    value: craftedsignal-confidential-sev-ondemand
+    effect: NoSchedule
+affinity: null
+
+# Production replica count. HPA minReplicas must match.
+replicaCount: 2
+
+# Rolling update with one surge pod and no unavailable pods so at least one
+# old backend stays available while replacement endpoints become ready.
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# Zero-error rollouts. Measured container-start -> listener-up on 2026-11-11
+# was 2.1-6.5s (web) and 2.5-9.3s (worker); startup probes use ~2x the max so a
+# slow cold start on a fresh node does not emit "Startup probe failed" Warnings.
+# minReadySeconds keeps the new pod Ready for 60s: it gives the GFEs time to
+# program the new NEG endpoint and lets metrics-server (30s resolution) take two
+# samples of the new pod before the old pod goes, so the HPA never sees a target
+# with no metrics. preStop sleep keeps the old pod serving while GFEs still
+# route to it. Grace period = 10s preStop + 30s app shutdown timeout + 5s slack.
+# Autopilot caps grace at 25s only for pods that carry a gke-spot toleration;
+# live web pods had none and ran with the uncapped default of 30s (2026-11-11),
+# so 45s holds. If a toleration ever appears, the apply warns and caps to 25s,
+# which still leaves 15s after the preStop sleep.
+minReadySeconds: 60
+terminationGracePeriodSeconds: 45
+lifecycle:
+  preStop:
+    sleep:
+      seconds: 10
+
+# Startup: first poll at ~2x the max observed start (6.5s), 2s period,
+# 60 failures = 120s budget after the initial delay.
+startupProbe:
+  httpGet:
+    path: /health/startup
+    port: http
+  initialDelaySeconds: 15
+  periodSeconds: 2
+  timeoutSeconds: 5
+  failureThreshold: 60
+
+# Production-grade resources. Memory request is set to the observed
+# steady-state footprint so HPA does not scale purely from memory pressure.
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+    ephemeral-storage: 1Gi
+  requests:
+    cpu: 50m
+    memory: 192Mi
+    ephemeral-storage: 256Mi
+
+# Production metrics cost controls. A 60s cadence is sufficient for alerting
+# at this traffic level. Drop duplicate Temporal SDK series while retaining the
+# canonical request, workflow, activity, failure, and saturation metrics.
+podMonitoring:
+  interval: 60s
+  metricRelabeling:
+    - action: drop
+      sourceLabels: [__name__]
+      regex: '^(temporal_request_latency_attempt_seconds(?:_bucket|_sum|_count)?|temporal_request_attempt(?:_total)?|temporal_activity_succeed_endtoend_latency_seconds(?:_bucket|_sum|_count)?|temporal_workflow_task_(?:execution|replay)_latency_seconds(?:_bucket|_sum|_count)?|temporal_sticky_cache_.*)$'
+
+# Production autoscaling. Keep two web replicas warm to avoid public
+# 502s while GKE/GCLB swaps NEG endpoints during rollouts.
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# PDB ensuring high availability in production
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Workload Identity binding for GCP service access
+serviceAccount:
+  annotations:
+    iam.gke.io/gcp-service-account: craftedsignal-app@craftedsignal-prod.iam.gserviceaccount.com
+
+# Service annotations for GCE Ingress with BackendConfig
+service:
+  annotations:
+    cloud.google.com/backend-config: '{"default":"craftedsignal-backend"}'
+    cloud.google.com/neg: '{"ingress":true}'
+
+# Network policy with Cloud SQL, Temporal, and GCP metadata egress
+networkPolicy:
+  enabled: true
+  monitoringNamespace: gke-gmp-system
+  dns:
+    ipBlocks:
+      - 169.254.20.10/32
+      - 10.8.0.10/32
+  cloudSql:
+    enabled: true
+    ipBlocks:
+      - 10.98.0.2/32
+    port: 5432
+  temporal:
+    enabled: true
+    namespace: temporal-system
+    port: 7233
+  smtp:
+    enabled: false
+    port: 465
+
+# Expose GCP project to the OpenTelemetry Cloud Trace exporter.
+env:
+  - name: HTTP_PUBLIC_URL
+    value: "https://app.craftedsignal.io"
+  - name: GOOGLE_CLOUD_PROJECT
+    value: "craftedsignal-prod"
+
+# Load license key and credentials from Secrets as env vars
+envFrom:
+  secrets:
+    - craftedsignal-license
+    - craftedsignal-credentials
+
+# Mount config.yml from Secret (contains IAM database connection settings)
+extraVolumes:
+  - name: config
+    secret:
+      secretName: craftedsignal-config
+
+extraVolumeMounts:
+  - name: config
+    mountPath: /app/config.yml
+    subPath: config.yml
+    readOnly: true
+
+# Run app in server-only mode (worker runs separately)
+args: ["-config", "/app/config.yml", "-mode", "server"]
+
+# Separate worker deployment for production
+# NOTE: worker.nodeSelector not supported by template — uses global nodeSelector.
+worker:
+  enabled: true
+  envFrom:
+    secrets:
+      - craftedsignal-license
+      - craftedsignal-credentials
+  serviceAccount:
+    create: true
+    name: craftedsignal-worker
+    gcpServiceAccount: craftedsignal-worker@craftedsignal-prod.iam.gserviceaccount.com
+  extraVolumes:
+    - name: config
+      secret:
+        secretName: craftedsignal-worker-config
+  extraVolumeMounts:
+    - name: config
+      mountPath: /app/config.yml
+      subPath: config.yml
+      readOnly: true
+  # Lowered to match constrained cluster capacity.
+  replicaCount: 1
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  args: ["-config", "/app/config.yml", "-mode", "worker"]
+  # 1 replica: the old pod's metrics carry the HPA until the new pod's count.
+  # Within its first 5 minutes the HPA ignores a pod's CPU sample unless it was
+  # taken at least one metric window (~26s) after the pod became Ready, and
+  # samples reach the HPA ~23s late (30s scrape) with a 15s sync on top.
+  # Measured 2026-11-12: with 60s, the HPA had no recommendation from Ready+67s
+  # to Ready+97s and recovered by Ready+112s. 150s covers that with margin.
+  # 30s shutdown context (cmd/cli.go shutdownServices) + 15s margin. Accepted
+  # because the pod carries no gke-spot toleration (Autopilot caps those at 25s).
+  terminationGracePeriodSeconds: 45
+  minReadySeconds: 150
+  # 9090 is bound ~2.5-9.3s after container start; delay is ~2x the max.
+  startupProbe:
+    tcpSocket:
+      port: metrics
+    initialDelaySeconds: 20
+    periodSeconds: 2
+    timeoutSeconds: 5
+    failureThreshold: 60
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+    # The threat feed sync bursts CPU to ~3x the request for 1-2 minutes
+    # every 30 minutes. Without a window, each burst started two pods whose
+    # startup schedule reconciliation slowed Temporal and the database, and
+    # which were stopped again five minutes later.
+    scaleUpStabilizationWindowSeconds: 300
+  resources:
+    limits:
+      cpu: 500m
+      memory: 1Gi
+      ephemeral-storage: 1Gi
+    requests:
+      cpu: 50m
+      memory: 512Mi
+      ephemeral-storage: 256Mi
+  # A durable Temporal queue permits a graceful worker restart on node drain.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: null
+    maxUnavailable: 1
+  podMonitoring:
+    interval: 60s
+    metricRelabeling:
+      - action: drop
+        sourceLabels: [__name__]
+        regex: '^(temporal_request_latency_attempt_seconds(?:_bucket|_sum|_count)?|temporal_request_attempt(?:_total)?|temporal_activity_succeed_endtoend_latency_seconds(?:_bucket|_sum|_count)?|temporal_workflow_task_(?:execution|replay)_latency_seconds(?:_bucket|_sum|_count)?|temporal_sticky_cache_.*)$'
+
+# Prefer separate hosts when capacity exists, while allowing one host at idle.
+# Process replicas remain, but host redundancy is intentionally best-effort.
+# Count only the current rollout revision.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    matchLabelKeys: [pod-template-hash]
+    labelSelector:
+      matchLabels: {}
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    matchLabelKeys: [pod-template-hash]
+    labelSelector:
+      matchLabels: {}
+
+# Apply database migrations in a pre-upgrade hook Job instead of at pod startup
+# (a ~60s migration failed every new pod's startup probe on 2026-11-12). The
+# helm_release timeout in terraform/environments/prod/main.tf must exceed
+# activeDeadlineSeconds.
+migrations:
+  # Migrations need MASTER_SECRET for application configuration validation,
+  # but do not initialize licensed application services.
+  envFrom:
+    secrets:
+      - craftedsignal-credentials
+  job:
+    enabled: true

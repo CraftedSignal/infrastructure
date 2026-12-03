@@ -1,0 +1,1200 @@
+name: Deploy Infrastructure
+
+concurrency:
+  group: production-changes
+  cancel-in-progress: false
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Choose shared first or production; production verifies shared prerequisites.'
+        required: true
+        type: choice
+        options:
+          - shared
+          - prod
+        default: 'shared'
+      action:
+        description: 'Plan or apply the full Terraform roots.'
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+        default: 'plan'
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.15.5"
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  prepare:
+    name: Prepare deployment matrix
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      environments: ${{ steps.set-matrix.outputs.environments }}
+      is_apply: ${{ steps.set-matrix.outputs.is_apply }}
+      has_prod: ${{ steps.set-matrix.outputs.has_prod }}
+      is_prepare_state_migration: ${{ steps.set-matrix.outputs.is_prepare_state_migration }}
+      is_migrate_state: ${{ steps.set-matrix.outputs.is_migrate_state }}
+      migrate_scope: ${{ steps.set-matrix.outputs.migrate_scope }}
+    steps:
+      - name: Set deployment matrix
+        id: set-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+          INPUT_ACTION: ${{ github.event.inputs.action }}
+          STATE_AUDIT_PREPARED: ${{ vars.STATE_BUCKET_AUDIT_PREPARED }}
+          STATE_BUCKET_PERMISSION_ALERT_VERIFIED: ${{ vars.STATE_BUCKET_PERMISSION_ALERT_VERIFIED }}
+          SHARED_STATE_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED }}
+          PROD_STATE_MIGRATED: ${{ vars.PROD_STATE_BACKEND_MIGRATED }}
+          REMOVE_SHARED_STORAGE_ADMIN: ${{ vars.REMOVE_SHARED_PROJECT_STORAGE_ADMIN }}
+          DOWNLOADS_ENABLED: ${{ vars.DOWNLOADS_ENABLED }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_GITHUB_REPOSITORY_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_GITHUB_REPOSITORY_ID) || '' }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_GITHUB_APP_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_GITHUB_APP_ID) || '' }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_GITHUB_INSTALLATION_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_GITHUB_INSTALLATION_ID) || '' }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_LICENSES_GITHUB_APP_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_APP_ID) || '' }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID) || '' }}
+        run: |
+          set -euo pipefail
+          if [ "${DOWNLOADS_ENABLED:-}" = 'true' ]; then
+            for id in "${DOWNLOADS_GITHUB_REPOSITORY_ID:-}" "${DOWNLOADS_GITHUB_APP_ID:-}" \
+              "${DOWNLOADS_GITHUB_INSTALLATION_ID:-}" "${DOWNLOADS_LICENSES_GITHUB_APP_ID:-}" \
+              "${DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID:-}"; do
+              if [[ ! "$id" =~ ^[0-9]+$ ]]; then
+                echo '::error::Downloads requires all five numeric repository and App identifiers before deployment'
+                exit 1
+              fi
+            done
+          fi
+          if [ "$EVENT_NAME" == "schedule" ]; then
+            {
+              echo 'environments=["shared"]'
+              echo "has_prod=false"
+              echo "is_apply=false"
+              echo "is_prepare_state_migration=false"
+              echo "is_migrate_state=false"
+              echo "migrate_scope="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$INPUT_ENV" in shared|prod) ;; *) echo "::error::Invalid environment"; exit 1 ;; esac
+          case "$INPUT_ACTION" in plan|apply) ;; *) echo "::error::Invalid Terraform action"; exit 1 ;; esac
+
+          is_apply=false
+          is_prepare_state_migration=false
+          is_migrate_state=false
+          migrate_scope=""
+          case "$INPUT_ACTION" in
+            prepare-state-migration)
+              if [ "$INPUT_ENV" != "shared" ]; then
+                echo "::error::State-audit preparation must run against the shared environment"
+                exit 1
+              fi
+              if [ "$SHARED_STATE_MIGRATED" == "true" ] || [ "$PROD_STATE_MIGRATED" == "true" ] || [ "$REMOVE_SHARED_STORAGE_ADMIN" == "true" ]; then
+                echo "::error::Preparation is only valid before either backend migration or Storage Admin removal"
+                exit 1
+              fi
+              is_apply=true
+              is_prepare_state_migration=true
+              ;;
+            migrate-state)
+              if [ "$STATE_AUDIT_PREPARED" != "true" ] || [ "$STATE_BUCKET_PERMISSION_ALERT_VERIFIED" != "true" ]; then
+                echo "::error::Verify both state-bucket alerts and set their repository variables before migration"
+                exit 1
+              fi
+              if [ "$REMOVE_SHARED_STORAGE_ADMIN" == "true" ]; then
+                echo "::error::State migration cannot run after project-wide Storage Admin removal"
+                exit 1
+              fi
+              if [ "$INPUT_ENV" == "shared" ]; then
+                if [ "$SHARED_STATE_MIGRATED" == "true" ] || [ "$PROD_STATE_MIGRATED" == "true" ]; then
+                  echo "::error::Shared migration is already marked complete or migration order is inconsistent"
+                  exit 1
+                fi
+                migrate_scope=shared
+              else
+                if [ "$SHARED_STATE_MIGRATED" != "true" ] || [ "$PROD_STATE_MIGRATED" == "true" ]; then
+                  echo "::error::Migrate shared first, then production exactly once"
+                  exit 1
+                fi
+                migrate_scope=prod
+              fi
+              is_migrate_state=true
+              ;;
+            plan|apply)
+              if [ "$STATE_AUDIT_PREPARED" != "true" ] || [ "$STATE_BUCKET_PERMISSION_ALERT_VERIFIED" != "true" ] || [ "$SHARED_STATE_MIGRATED" != "true" ] || [ "$PROD_STATE_MIGRATED" != "true" ]; then
+                echo "::error::Set both audit alert verification markers and both backend migration markers only after their runbook checks pass"
+                exit 1
+              fi
+              if [ "$INPUT_ACTION" == "apply" ]; then is_apply=true; fi
+              ;;
+          esac
+
+          # Production uses its dedicated credentials, variables, and trusted
+          # main source below. Reconcile shared before planning or applying prod.
+          if [ "$INPUT_ACTION" == "prepare-state-migration" ]; then
+            {
+              echo 'environments=["shared"]'
+              echo "has_prod=false"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$INPUT_ENV" == "prod" ]; then
+            {
+              echo 'environments=["shared"]'
+              echo "has_prod=true"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "environments=[\"$INPUT_ENV\"]"
+              echo "has_prod=false"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "is_apply=$is_apply"
+            echo "is_prepare_state_migration=$is_prepare_state_migration"
+            echo "is_migrate_state=$is_migrate_state"
+            echo "migrate_scope=$migrate_scope"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require apply approvals
+        if: steps.set-matrix.outputs.is_apply == 'true' && github.event.repository.private == true
+        env:
+          SHARED_APPROVAL: ${{ secrets.APPROVED_SHARED_PLAN_SHA256 }}
+          PROD_APPROVAL: ${{ secrets.APPROVED_PROD_PLAN_SHA256 }}
+          HAS_PROD: ${{ steps.set-matrix.outputs.has_prod }}
+        run: |
+          set -euo pipefail
+          valid_approval() {
+            local value="$1" commit expiry rest now
+            [[ "$value" =~ ^[0-9a-f]{40}:[0-9]{10}:[0-9a-f]{64}$ ]] || return 1
+            commit="${value%%:*}"
+            rest="${value#*:}"
+            expiry="${rest%%:*}"
+            now=$(date +%s)
+            [[ "$commit" == "$GITHUB_SHA" ]] && (( expiry > now && expiry <= now + 3600 ))
+          }
+          if ! valid_approval "$SHARED_APPROVAL" || { [[ "$HAS_PROD" == 'true' ]] && ! valid_approval "$PROD_APPROVAL"; }; then
+            echo '::error::Private plan approvals are required for every root before apply'
+            exit 1
+          fi
+
+  review-shared:
+    name: Review shared Terraform plan
+    needs: prepare
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' }}
+    runs-on: ubuntu-latest
+    environment: terraform-review-shared
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo 'Review recorded.'
+
+  review-prod:
+    name: Review production Terraform plan
+    needs: [prepare, terraform]
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.prepare.outputs.has_prod == 'true' && needs.terraform.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: terraform-review-prod
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo 'Review recorded.'
+
+  terraform:
+    name: Terraform (${{ matrix.environment }})
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' && github.event_name != 'schedule') }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJson(needs.prepare.outputs.environments) }}
+
+    defaults:
+      run:
+        working-directory: terraform/environments/${{ matrix.environment }}
+
+    env:
+      TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
+      TF_VAR_public_identity_enabled: ${{ vars.PUBLIC_IDENTITY_ENABLED == 'true' }}
+      TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
+      TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
+      TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+      TF_VAR_runtime_security_monitoring_active: ${{ vars.RUNTIME_SECURITY_MONITORING_ACTIVE == 'true' }}
+      TF_VAR_infrastructure_rebuild_cutover_enabled: ${{ vars.INFRASTRUCTURE_REBUILD_CUTOVER_ENABLED == 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_state_bucket_audit_prepared: ${{ vars.STATE_BUCKET_AUDIT_PREPARED == 'true' }}
+      TF_VAR_state_audit_organization_sink_verified: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED == 'true' }}
+      TF_VAR_shared_state_backend_migrated: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' }}
+      TF_VAR_state_backends_migrated: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' && vars.PROD_STATE_BACKEND_MIGRATED == 'true' }}
+      TF_VAR_remove_shared_project_storage_admin: ${{ vars.REMOVE_SHARED_PROJECT_STORAGE_ADMIN == 'true' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Configure private confidential Terraform inputs
+        if: github.event.repository.private == true
+        env:
+          INPUT_VISIBILITY: private
+          INPUT_SCOPE: shared
+          INPUT_JOB: terraform
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          OPERATOR_ACCESS_CIDRS: ${{ vars.OPERATOR_ACCESS_CIDRS }}
+          BREAKGLASS_USER_EMAILS: ${{ vars.BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ vars.BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ vars.BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ vars.ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+          STATE_AUDIT_ORG_SINK_WRITER_IDENTITY: ${{ vars.STATE_AUDIT_ORG_SINK_WRITER_IDENTITY }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+      - name: Configure public confidential Terraform inputs
+        if: github.event.repository.private == false
+        env:
+          INPUT_VISIBILITY: public
+          INPUT_SCOPE: shared
+          INPUT_JOB: terraform
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          OPERATOR_ACCESS_CIDRS: ${{ secrets.PUBLIC_OPERATOR_ACCESS_CIDRS }}
+          BREAKGLASS_USER_EMAILS: ${{ secrets.PUBLIC_BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ secrets.PUBLIC_BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ secrets.PUBLIC_BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ secrets.PUBLIC_ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+          STATE_AUDIT_ORG_SINK_WRITER_IDENTITY: ${{ secrets.PUBLIC_STATE_AUDIT_ORG_SINK_WRITER_IDENTITY }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_REPOSITORY_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+
+      - name: Require repository cutover trust
+        if: matrix.environment == 'shared'
+        env:
+          CUTOVER_ENABLED: ${{ vars.INFRASTRUCTURE_REBUILD_CUTOVER_ENABLED }}
+        run: |
+          if [[ "$CUTOVER_ENABLED" != 'true' ]]; then
+            echo '::error::The private repository cutover trust must remain enabled for shared Terraform'
+            exit 1
+          fi
+
+      - name: Require retained IAM inputs
+        env:
+          TERRAFORM_SCOPE: shared
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ env.ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-retained-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Configure confidential plan paths
+        run: |
+          umask 077
+          {
+            echo "TF_PLAN_FILE=$RUNNER_TEMP/shared.tfplan"
+            echo "TF_PLAN_LOG=$RUNNER_TEMP/shared-plan.log"
+            echo "TF_PLAN_STDERR_LOG=$RUNNER_TEMP/shared-plan-stderr.log"
+            echo "TF_PLAN_JSON_FILE=$RUNNER_TEMP/shared-plan.json"
+            echo "TF_PLAN_SHOW_LOG=$RUNNER_TEMP/shared-plan-show.log"
+          } >> "$GITHUB_ENV"
+
+      - name: Require explicit breakglass configuration
+        env:
+          TERRAFORM_SCOPE: shared
+          BREAKGLASS_USER_EMAILS: ${{ env.BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ env.BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ env.BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-breakglass-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Require Cloud Storage data-access audit logs
+        if: matrix.environment == 'shared'
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          policy_file="$RUNNER_TEMP/state-audit-policy.json"
+          error_file="$RUNNER_TEMP/state-audit-policy.log"
+          trap 'rm -f "$policy_file" "$error_file"' EXIT
+          if ! gcloud projects get-iam-policy "$PROJECT_ID" --format=json > "$policy_file" 2> "$error_file"; then
+            echo '::error::Could not verify Cloud Storage audit logging; confidential policy diagnostics are not published'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-audit-config.py" < "$policy_file"
+
+      - name: Verify independent organization state-audit sink
+        if: matrix.environment == 'shared' && vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED == 'true'
+        env:
+          ORG_ID: ${{ secrets.TF_VAR_ORG_ID }}
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          SINK_WRITER_IDENTITY: ${{ env.STATE_AUDIT_ORG_SINK_WRITER_IDENTITY }}
+        run: |
+          set -euo pipefail
+          sink_file="$RUNNER_TEMP/state-audit-org-sink.json"
+          error_file="$RUNNER_TEMP/state-audit-org-sink.log"
+          trap 'rm -f "$sink_file" "$error_file"' EXIT
+          if [ -z "$SINK_WRITER_IDENTITY" ]; then
+            echo '::error::The organization audit sink writer identity is required when the verification marker is enabled'
+            exit 1
+          fi
+          if ! gcloud logging sinks describe terraform-state-audit-org --organization="$ORG_ID" --format=json > "$sink_file" 2> "$error_file"; then
+            echo '::error::Could not verify the organization state-audit sink; confidential diagnostics are not published'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-org-sink.py" "$PROJECT_ID" "$SINK_WRITER_IDENTITY" < "$sink_file"
+
+      - name: Require independent organization sink before state migration
+        if: matrix.environment == 'shared' && github.event.inputs.action == 'migrate-state'
+        env:
+          SINK_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+        run: |
+          if [ "$SINK_VERIFIED" != 'true' ]; then
+            echo '::error::Verify the organization-level state audit sink and set STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED before migrating Terraform state'
+            exit 1
+          fi
+
+      - name: Verify shared state bucket project ownership
+        if: matrix.environment == 'shared' && vars.STATE_BUCKET_AUDIT_PREPARED == 'true'
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          bucket_file="$RUNNER_TEMP/shared-state-bucket.json"
+          trap 'rm -f "$bucket_file"' EXIT
+          gcloud_check() {
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              gcloud "$@"
+            elif ! gcloud "$@" 2>/dev/null; then
+              echo '::error::State bucket ownership query failed; inspect privately.' >&2
+              return 1
+            fi
+          }
+          expected_project_number=$(gcloud_check projects describe "$PROJECT_ID" --format='value(projectNumber)')
+          gcloud_check storage buckets describe gs://craftedsignal-tfstate-shared-671785339580 --raw --format=json > "$bucket_file"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-bucket-project.py" "$expected_project_number" < "$bucket_file"
+
+      - name: Check VPC-SC method selectors
+        if: matrix.environment == 'shared'
+        working-directory: .
+        run: |
+          scripts/check-vpcsc-methods.sh
+          scripts/check-vpcsc-methods.sh --self-test
+
+      - name: Terraform Format
+        id: fmt
+        run: terraform fmt -check -recursive
+
+      - name: Require reviewed operator access CIDRs
+        if: matrix.environment == 'shared'
+        env:
+          OPERATOR_ACCESS_CIDRS: ${{ env.OPERATOR_ACCESS_CIDRS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-operator-access.py"
+
+      - name: Terraform Init
+        id: init
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE_ACTION: ${{ github.event.inputs.action }}
+          TERRAFORM_SCOPE: ${{ matrix.environment }}
+          MIGRATE_SCOPE: ${{ needs.prepare.outputs.migrate_scope }}
+        run: |
+          set -euo pipefail
+          umask 077
+          init_log=$(mktemp "$RUNNER_TEMP/terraform-init.XXXXXXXX")
+          trap 'rm -f "$init_log"' EXIT
+          terraform_init() {
+            if ! terraform init "$@" > "$init_log" 2>&1; then
+              echo '::error::Terraform initialization failed; confidential diagnostics are not published'
+              return 1
+            fi
+          }
+          if [ "$STATE_ACTION" == "prepare-state-migration" ]; then
+            terraform_init -input=false -reconfigure -backend-config="bucket=craftedsignal-tfstate"
+          elif [ "$STATE_ACTION" == "migrate-state" ] && [ "$MIGRATE_SCOPE" == "$TERRAFORM_SCOPE" ]; then
+            terraform_init -input=false -reconfigure -backend-config="bucket=craftedsignal-tfstate"
+            bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+            terraform_init -input=false -migrate-state -force-copy
+          else
+            terraform_init -input=false
+          fi
+
+      - name: Verify migrated state
+        if: needs.prepare.outputs.is_migrate_state == 'true' && needs.prepare.outputs.migrate_scope == matrix.environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/state-list-error.log"' EXIT
+          state_count=$(terraform state list -no-color 2> "$RUNNER_TEMP/state-list-error.log" | wc -l | tr -d ' ')
+          if [ "$state_count" -eq 0 ]; then
+            echo '::error::The migrated backend contains no Terraform resources'
+            exit 1
+          fi
+          if [ "${{ matrix.environment }}" == "shared" ]; then
+            bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+            bash "$GITHUB_WORKSPACE/.github/scripts/remove-legacy-state-iam.sh"
+          fi
+
+      - name: Terraform Validate
+        if: needs.prepare.outputs.is_migrate_state != 'true' || needs.prepare.outputs.migrate_scope != matrix.environment
+        id: validate
+        run: |
+          set -euo pipefail
+          umask 077
+          validation_log=$(mktemp "$RUNNER_TEMP/terraform-validate.XXXXXXXX")
+          trap 'rm -f "$validation_log"' EXIT
+          if ! terraform validate -no-color > "$validation_log" 2>&1; then
+            echo '::error::Terraform validation failed; confidential diagnostics are not published'
+            exit 1
+          fi
+
+      - name: Terraform Plan
+        if: needs.prepare.outputs.is_migrate_state != 'true' || needs.prepare.outputs.migrate_scope != matrix.environment
+        id: plan
+        env:
+          TF_VAR_human_operator_email: ${{ secrets.HUMAN_OPERATOR_EMAIL }}
+          TF_VAR_billing_administrator_email: ${{ secrets.BILLING_ADMINISTRATOR_EMAIL }}
+          TF_VAR_billing_alert_email: ${{ secrets.BILLING_ALERT_EMAIL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG"' EXIT
+          plan_rc=0
+          terraform plan -json -no-color -input=false -lock-timeout=5m -out="$TF_PLAN_FILE" > "$TF_PLAN_LOG" 2> "$TF_PLAN_STDERR_LOG" || plan_rc=$?
+          printf 'exit_code=%s\n' "$plan_rc" >> "$GITHUB_OUTPUT"
+          if [ "$plan_rc" -ne 0 ]; then
+            python3 "$GITHUB_WORKSPACE/.github/scripts/classify-terraform-plan.py" \
+              --json-log "$TF_PLAN_LOG" --stderr-log "$TF_PLAN_STDERR_LOG" --exit-code "$plan_rc" || \
+              echo '::warning::Terraform diagnostic classification unavailable'
+          fi
+          exit "$plan_rc"
+        continue-on-error: true
+
+      - name: Create Plan Summary
+        if: always()
+        env:
+          FMT_OUTCOME: ${{ steps.fmt.outcome }}
+          INIT_OUTCOME: ${{ steps.init.outcome }}
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+        run: |
+          {
+            echo '## Terraform checks'
+            echo "Format: ${FMT_OUTCOME}"
+            echo "Initialize: ${INIT_OUTCOME}"
+            echo "Validate: ${VALIDATE_OUTCOME}"
+            echo "Plan: ${PLAN_OUTCOME}"
+            echo 'Plans, state, outputs, and provider diagnostics remain confidential and are not published.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Plan Status
+        if: steps.plan.outcome == 'failure'
+        env:
+          PLAN_EXIT_CODE: ${{ steps.plan.outputs.exit_code }}
+        run: exit "$PLAN_EXIT_CODE"
+
+      - name: Publish safe shared plan overview
+        if: steps.plan.outcome == 'success' && github.event.repository.private == false
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! terraform show -json "$TF_PLAN_FILE" > "$TF_PLAN_JSON_FILE" 2> "$TF_PLAN_SHOW_LOG"; then
+            echo '::error::Unable to summarize the shared Terraform plan safely'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/public-plan-summary.py" < "$TF_PLAN_JSON_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Shared Plan Safety
+        id: shared_plan_safety
+        if: steps.plan.outcome == 'success'
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! terraform show -json "$TF_PLAN_FILE" > "$TF_PLAN_JSON_FILE" 2> "$TF_PLAN_SHOW_LOG"; then
+            echo '::error::Unable to inspect the shared Terraform plan safely'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared < "$TF_PLAN_JSON_FILE"
+
+      - name: Begin public shared plan review
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" start shared
+
+      - name: Wait for public shared plan review
+        id: shared_public_plan_approval
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" wait shared
+
+      - name: Verify privately approved shared plan
+        id: shared_plan_approval
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == true
+        env:
+          APPROVED_TERRAFORM_PLAN_SHA256: ${{ secrets.APPROVED_SHARED_PLAN_SHA256 }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared --require-approval < "$TF_PLAN_JSON_FILE"
+
+      - name: Refresh public shared Google Cloud credentials
+        id: shared_public_reauth
+        if: needs.prepare.outputs.is_apply == 'true' && github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Terraform Apply
+        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.shared_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.shared_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success' && steps.shared_public_reauth.outcome == 'success'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          EXPECTED_PUBLIC_CREDENTIALS_FILE: ${{ steps.shared_public_reauth.outputs.credentials_file_path }}
+        run: |
+          set -euo pipefail
+          umask 077
+          bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+          if [[ "$REPOSITORY_PRIVATE" == 'false' ]]; then
+            [[ -n "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && "${GOOGLE_APPLICATION_CREDENTIALS:-}" == "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && -f "$EXPECTED_PUBLIC_CREDENTIALS_FILE" ]] || { echo '::error::Fresh Google credentials are unavailable'; exit 1; }
+            python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" verify shared
+          fi
+          if ! terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE" > "$RUNNER_TEMP/shared-apply.log" 2>&1; then
+            echo '::error::Terraform apply failed; confidential provider diagnostics are not published'
+            exit 1
+          fi
+
+      - name: Remove confidential runner-local files
+        if: always()
+        run: |
+          TF_PLAN_FILE="$RUNNER_TEMP/shared.tfplan"
+          TF_PLAN_LOG="$RUNNER_TEMP/shared-plan.log"
+          TF_PLAN_STDERR_LOG="$RUNNER_TEMP/shared-plan-stderr.log"
+          TF_PLAN_JSON_FILE="$RUNNER_TEMP/shared-plan.json"
+          TF_PLAN_SHOW_LOG="$RUNNER_TEMP/shared-plan-show.log"
+          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/shared-apply.log" "$RUNNER_TEMP/private-plan-shared.json.gpg" "$RUNNER_TEMP/terraform-review-shared.json"
+
+  # A trusted main dispatch is the sole owner's deployment decision.
+  # Keep the default OIDC subject tied to main; no environment overrides it.
+  terraform-prod:
+    name: Terraform (prod)
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    needs: [prepare, terraform]
+    if: |
+      (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (always() && github.ref == 'refs/heads/main' && github.event_name != 'schedule' &&
+      needs.prepare.outputs.has_prod == 'true' &&
+      needs.terraform.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
+      TF_VAR_waf_enable_endpoint_throttles: ${{ vars.WAF_ENABLE_ENDPOINT_THROTTLES || 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_slack_webhook_token_revision: ${{ vars.SLACK_WEBHOOK_TOKEN_REVISION || '1' }}
+      TF_VAR_error_reporting_slack_webhook_revision: ${{ vars.ERROR_REPORTING_SLACK_WEBHOOK_REVISION || '1' }}
+
+    defaults:
+      run:
+        working-directory: terraform/environments/prod
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Configure private confidential Terraform inputs
+        if: github.event.repository.private == true
+        env:
+          INPUT_VISIBILITY: private
+          INPUT_SCOPE: prod
+          INPUT_JOB: terraform-prod
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ vars.PROD_MASTER_AUTHORIZED_NETWORKS }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ vars.DOWNLOADS_GITHUB_APP_ID }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_GITHUB_INSTALLATION_ID }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_APP_ID }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+      - name: Configure public confidential Terraform inputs
+        if: github.event.repository.private == false
+        env:
+          INPUT_VISIBILITY: public
+          INPUT_SCOPE: prod
+          INPUT_JOB: terraform-prod
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ secrets.PUBLIC_PROD_MASTER_AUTHORIZED_NETWORKS }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_APP_ID }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_INSTALLATION_ID }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_APP_ID }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+
+      - name: Require production master authorized networks
+        env:
+          TERRAFORM_SCOPE: prod
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ env.PROD_MASTER_AUTHORIZED_NETWORKS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-retained-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Configure confidential plan paths
+        run: |
+          umask 077
+          {
+            echo "TF_PLAN_FILE=$RUNNER_TEMP/prod.tfplan"
+            echo "TF_PLAN_LOG=$RUNNER_TEMP/prod-plan.log"
+            echo "TF_PLAN_STDERR_LOG=$RUNNER_TEMP/prod-plan-stderr.log"
+            echo "TF_PLAN_JSON_FILE=$RUNNER_TEMP/prod-plan.json"
+            echo "TF_PLAN_SHOW_LOG=$RUNNER_TEMP/prod-plan-show.log"
+          } >> "$GITHUB_ENV"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
+          service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+
+      - name: Require production Cloud Storage data-access audit logs
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+        run: |
+          set -euo pipefail
+          policy_file="$RUNNER_TEMP/prod-state-audit-policy.json"
+          error_file="$RUNNER_TEMP/prod-state-audit-policy.log"
+          trap 'rm -f "$policy_file" "$error_file"' EXIT
+          if ! gcloud projects get-iam-policy "$PROJECT_ID" --format=json > "$policy_file" 2> "$error_file"; then
+            echo '::error::Could not verify production Cloud Storage audit logging; confidential policy diagnostics are not published'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-audit-config.py" < "$policy_file"
+
+      - name: Verify production state bucket project ownership
+        if: vars.STATE_BUCKET_AUDIT_PREPARED == 'true'
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          bucket_file="$RUNNER_TEMP/prod-state-bucket.json"
+          trap 'rm -f "$bucket_file"' EXIT
+          gcloud_check() {
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              gcloud "$@"
+            elif ! gcloud "$@" 2>/dev/null; then
+              echo '::error::State bucket ownership query failed; inspect privately.' >&2
+              return 1
+            fi
+          }
+          expected_project_number=$(gcloud_check projects describe "$PROJECT_ID" --format='value(projectNumber)')
+          gcloud_check storage buckets describe gs://craftedsignal-tfstate-prod-589210153874 --raw --format=json > "$bucket_file"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-bucket-project.py" "$expected_project_number" < "$bucket_file"
+
+      - name: Terraform Format
+        id: fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init
+        id: init
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE_ACTION: ${{ github.event.inputs.action }}
+          TERRAFORM_SCOPE: prod
+          MIGRATE_SCOPE: ${{ needs.prepare.outputs.migrate_scope }}
+        run: |
+          set -euo pipefail
+          umask 077
+          init_log=$(mktemp "$RUNNER_TEMP/terraform-init.XXXXXXXX")
+          trap 'rm -f "$init_log"' EXIT
+          terraform_init() {
+            if ! terraform init "$@" > "$init_log" 2>&1; then
+              echo '::error::Terraform initialization failed; confidential diagnostics are not published'
+              return 1
+            fi
+          }
+          if [ "$STATE_ACTION" == "migrate-state" ] && [ "$MIGRATE_SCOPE" == "$TERRAFORM_SCOPE" ]; then
+            terraform_init -input=false -reconfigure -backend-config="bucket=craftedsignal-tfstate"
+            bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+            terraform_init -input=false -migrate-state -force-copy
+          else
+            terraform_init -input=false
+          fi
+
+      - name: Verify migrated production state
+        if: needs.prepare.outputs.is_migrate_state == 'true' && needs.prepare.outputs.migrate_scope == 'prod'
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/state-list-error.log"' EXIT
+          state_count=$(terraform state list -no-color 2> "$RUNNER_TEMP/state-list-error.log" | wc -l | tr -d ' ')
+          if [ "$state_count" -eq 0 ]; then
+            echo '::error::The migrated production backend contains no Terraform resources'
+            exit 1
+          fi
+
+      - name: Terraform Validate
+        if: needs.prepare.outputs.is_migrate_state != 'true' || needs.prepare.outputs.migrate_scope != 'prod'
+        id: validate
+        run: |
+          set -euo pipefail
+          umask 077
+          validation_log=$(mktemp "$RUNNER_TEMP/terraform-validate.XXXXXXXX")
+          trap 'rm -f "$validation_log"' EXIT
+          if ! terraform validate -no-color > "$validation_log" 2>&1; then
+            echo '::error::Terraform validation failed; confidential diagnostics are not published'
+            exit 1
+          fi
+
+      - name: Terraform Plan
+        if: needs.prepare.outputs.is_migrate_state != 'true' || needs.prepare.outputs.migrate_scope != 'prod'
+        id: plan
+        env:
+          TF_VAR_human_operator_email: ${{ secrets.HUMAN_OPERATOR_EMAIL }}
+          TF_VAR_gmail_delegated_subject: ${{ secrets.GMAIL_DELEGATED_SUBJECT }}
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG"' EXIT
+          plan_rc=0
+          terraform plan -json -no-color -input=false -lock-timeout=5m -out="$TF_PLAN_FILE" > "$TF_PLAN_LOG" 2> "$TF_PLAN_STDERR_LOG" || plan_rc=$?
+          printf 'exit_code=%s\n' "$plan_rc" >> "$GITHUB_OUTPUT"
+          if [ "$plan_rc" -ne 0 ]; then
+            python3 "$GITHUB_WORKSPACE/.github/scripts/classify-terraform-plan.py" \
+              --json-log "$TF_PLAN_LOG" --stderr-log "$TF_PLAN_STDERR_LOG" --exit-code "$plan_rc" || \
+              echo '::warning::Terraform diagnostic classification unavailable'
+          fi
+          exit "$plan_rc"
+        continue-on-error: true
+
+      - name: Create Plan Summary
+        if: always()
+        env:
+          FMT_OUTCOME: ${{ steps.fmt.outcome }}
+          INIT_OUTCOME: ${{ steps.init.outcome }}
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+        run: |
+          {
+            echo '## Terraform checks'
+            echo "Format: ${FMT_OUTCOME}"
+            echo "Initialize: ${INIT_OUTCOME}"
+            echo "Validate: ${VALIDATE_OUTCOME}"
+            echo "Plan: ${PLAN_OUTCOME}"
+            echo 'Plans, state, outputs, and provider diagnostics remain confidential and are not published.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Plan Status
+        if: steps.plan.outcome == 'failure'
+        env:
+          PLAN_EXIT_CODE: ${{ steps.plan.outputs.exit_code }}
+        run: exit "$PLAN_EXIT_CODE"
+
+      - name: Publish safe production plan overview
+        if: steps.plan.outcome == 'success' && github.event.repository.private == false
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! terraform show -json "$TF_PLAN_FILE" > "$TF_PLAN_JSON_FILE" 2> "$TF_PLAN_SHOW_LOG"; then
+            echo '::error::Unable to summarize the production Terraform plan safely'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/public-plan-summary.py" < "$TF_PLAN_JSON_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Production Plan Safety
+        id: production_plan_safety
+        if: steps.plan.outcome == 'success'
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! terraform show -json "$TF_PLAN_FILE" > "$TF_PLAN_JSON_FILE" 2> "$TF_PLAN_SHOW_LOG"; then
+            echo '::error::Unable to inspect the production Terraform plan safely'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" < "$TF_PLAN_JSON_FILE"
+
+      - name: Begin public production plan review
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" start prod
+
+      - name: Wait for public production plan review
+        id: production_public_plan_approval
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" wait prod
+
+      - name: Verify privately approved production plan
+        id: production_plan_approval
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == true
+        env:
+          APPROVED_TERRAFORM_PLAN_SHA256: ${{ secrets.APPROVED_PROD_PLAN_SHA256 }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --require-approval < "$TF_PLAN_JSON_FILE"
+
+      - name: Refresh public production Google Cloud credentials
+        id: production_public_reauth
+        if: needs.prepare.outputs.is_apply == 'true' && github.event.repository.private == false && steps.production_public_plan_approval.outcome == 'success'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+
+      - name: Terraform Apply
+        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.production_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.production_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.production_public_plan_approval.outcome == 'success' && steps.production_public_reauth.outcome == 'success'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          EXPECTED_PUBLIC_CREDENTIALS_FILE: ${{ steps.production_public_reauth.outputs.credentials_file_path }}
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+          if [[ "$REPOSITORY_PRIVATE" == 'false' ]]; then
+            [[ -n "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && "${GOOGLE_APPLICATION_CREDENTIALS:-}" == "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && -f "$EXPECTED_PUBLIC_CREDENTIALS_FILE" ]] || { echo '::error::Fresh Google credentials are unavailable'; exit 1; }
+            python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" verify prod
+          fi
+          if ! terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE" > "$RUNNER_TEMP/prod-apply.log" 2>&1; then
+            echo '::error::Terraform apply failed; confidential provider diagnostics are not published'
+            exit 1
+          fi
+
+      - name: Remove confidential runner-local files
+        if: always()
+        run: |
+          TF_PLAN_FILE="$RUNNER_TEMP/prod.tfplan"
+          TF_PLAN_LOG="$RUNNER_TEMP/prod-plan.log"
+          TF_PLAN_STDERR_LOG="$RUNNER_TEMP/prod-plan-stderr.log"
+          TF_PLAN_JSON_FILE="$RUNNER_TEMP/prod-plan.json"
+          TF_PLAN_SHOW_LOG="$RUNNER_TEMP/prod-plan-show.log"
+          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/prod-apply.log" "$RUNNER_TEMP/prod-drift.tfplan" "$RUNNER_TEMP/prod-drift.log" "$RUNNER_TEMP/private-plan-prod.json.gpg" "$RUNNER_TEMP/terraform-review-prod.json"
+
+  cancel-failed-shared-review:
+    name: Cancel failed shared plan review
+    needs: [prepare, terraform]
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && always() && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.terraform.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this workflow and pending review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api --method POST "repos/CraftedSignal/infrastructure/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null
+
+  cancel-failed-prod-review:
+    name: Cancel failed prod plan review
+    needs: [prepare, terraform, terraform-prod]
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && always() && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.prepare.outputs.has_prod == 'true' && needs.terraform.result == 'success' && needs.terraform-prod.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this workflow and pending review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api --method POST "repos/CraftedSignal/infrastructure/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null
+
+  # Run both full roots after an apply attempt and daily without applying changes.
+  # A failure in one scope must not cancel the other scope's evidence.
+  drift:
+    name: Full drift check (${{ matrix.environment }})
+    needs: [prepare, terraform, terraform-prod]
+    if: |
+      (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (always() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || needs.prepare.outputs.is_apply == 'true') &&
+      vars.STATE_BUCKET_AUDIT_PREPARED == 'true' &&
+      vars.STATE_BUCKET_PERMISSION_ALERT_VERIFIED == 'true' &&
+      vars.SHARED_STATE_BACKEND_MIGRATED == 'true' &&
+      vars.PROD_STATE_BACKEND_MIGRATED == 'true')
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [shared, prod]
+    defaults:
+      run:
+        working-directory: terraform/environments/${{ matrix.environment }}
+    env:
+      TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
+      TF_VAR_public_identity_enabled: ${{ vars.PUBLIC_IDENTITY_ENABLED == 'true' }}
+      TF_VAR_waf_enable_endpoint_throttles: ${{ vars.WAF_ENABLE_ENDPOINT_THROTTLES || 'true' }}
+      TF_VAR_runtime_security_monitoring_active: ${{ vars.RUNTIME_SECURITY_MONITORING_ACTIVE == 'true' }}
+      TF_VAR_infrastructure_rebuild_cutover_enabled: ${{ vars.INFRASTRUCTURE_REBUILD_CUTOVER_ENABLED == 'true' }}
+      TF_VAR_state_audit_organization_sink_verified: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED == 'true' }}
+      TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
+      TF_VAR_project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
+      TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
+      TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Configure private confidential Terraform inputs
+        if: github.event.repository.private == true
+        env:
+          INPUT_VISIBILITY: private
+          INPUT_SCOPE: ${{ matrix.environment }}
+          INPUT_JOB: drift
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          OPERATOR_ACCESS_CIDRS: ${{ vars.OPERATOR_ACCESS_CIDRS }}
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ vars.PROD_MASTER_AUTHORIZED_NETWORKS }}
+          BREAKGLASS_USER_EMAILS: ${{ vars.BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ vars.BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ vars.BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ vars.ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+          STATE_AUDIT_ORG_SINK_WRITER_IDENTITY: ${{ vars.STATE_AUDIT_ORG_SINK_WRITER_IDENTITY }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ vars.DOWNLOADS_GITHUB_REPOSITORY_ID }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ vars.DOWNLOADS_GITHUB_APP_ID }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_GITHUB_INSTALLATION_ID }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_APP_ID }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+      - name: Configure public confidential Terraform inputs
+        if: github.event.repository.private == false
+        env:
+          INPUT_VISIBILITY: public
+          INPUT_SCOPE: ${{ matrix.environment }}
+          INPUT_JOB: drift
+          STATE_AUDIT_VERIFIED: ${{ vars.STATE_BUCKET_AUDIT_ORG_SINK_VERIFIED }}
+          OPERATOR_ACCESS_CIDRS: ${{ secrets.PUBLIC_OPERATOR_ACCESS_CIDRS }}
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ secrets.PUBLIC_PROD_MASTER_AUTHORIZED_NETWORKS }}
+          BREAKGLASS_USER_EMAILS: ${{ secrets.PUBLIC_BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ secrets.PUBLIC_BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ secrets.PUBLIC_BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ secrets.PUBLIC_ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+          STATE_AUDIT_ORG_SINK_WRITER_IDENTITY: ${{ secrets.PUBLIC_STATE_AUDIT_ORG_SINK_WRITER_IDENTITY }}
+          DOWNLOADS_GITHUB_REPOSITORY_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_REPOSITORY_ID }}
+          DOWNLOADS_GITHUB_APP_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_APP_ID }}
+          DOWNLOADS_GITHUB_INSTALLATION_ID: ${{ secrets.PUBLIC_DOWNLOADS_GITHUB_INSTALLATION_ID }}
+          DOWNLOADS_LICENSES_GITHUB_APP_ID: ${{ secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_APP_ID }}
+          DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-confidential-inputs.py"
+
+
+      - name: Require repository cutover trust
+        if: matrix.environment == 'shared'
+        env:
+          CUTOVER_ENABLED: ${{ vars.INFRASTRUCTURE_REBUILD_CUTOVER_ENABLED }}
+        run: |
+          if [[ "$CUTOVER_ENABLED" != 'true' ]]; then
+            echo '::error::The private repository cutover trust must remain enabled for shared Terraform'
+            exit 1
+          fi
+
+      - name: Require retained IAM inputs
+        if: matrix.environment == 'shared'
+        env:
+          TERRAFORM_SCOPE: ${{ matrix.environment }}
+          ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS: ${{ env.ARTIFACT_REGISTRY_READER_SERVICE_ACCOUNTS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-retained-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Require production master authorized networks
+        if: matrix.environment == 'prod'
+        env:
+          TERRAFORM_SCOPE: prod
+          PROD_MASTER_AUTHORIZED_NETWORKS: ${{ env.PROD_MASTER_AUTHORIZED_NETWORKS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-retained-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Require explicit breakglass configuration
+        if: matrix.environment == 'shared'
+        env:
+          TERRAFORM_SCOPE: shared
+          BREAKGLASS_USER_EMAILS: ${{ env.BREAKGLASS_USER_EMAILS }}
+          BREAKGLASS_ALERT_EMAIL: ${{ env.BREAKGLASS_ALERT_EMAIL }}
+          BREAKGLASS_BOOTSTRAP_EXPIRES_AT: ${{ env.BREAKGLASS_BOOTSTRAP_EXPIRES_AT }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-breakglass-inputs.py" "$TERRAFORM_SCOPE"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
+          service_account: ${{ matrix.environment == 'shared' && secrets.GCP_SERVICE_ACCOUNT || secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
+
+      - name: Require reviewed operator access CIDRs
+        if: matrix.environment == 'shared'
+        env:
+          OPERATOR_ACCESS_CIDRS: ${{ env.OPERATOR_ACCESS_CIDRS }}
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/configure-operator-access.py"
+
+      - name: Require Cloud Storage data-access audit logs
+        if: matrix.environment == 'shared'
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          policy_file="$RUNNER_TEMP/state-audit-policy.json"
+          error_file="$RUNNER_TEMP/state-audit-policy.log"
+          trap 'rm -f "$policy_file" "$error_file"' EXIT
+          if ! gcloud projects get-iam-policy "$PROJECT_ID" --format=json > "$policy_file" 2> "$error_file"; then
+            echo '::error::Could not verify Cloud Storage audit logging; confidential policy diagnostics are not published'
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-state-audit-config.py" < "$policy_file"
+
+      - name: Check full refreshed Terraform drift
+        env:
+          TERRAFORM_SCOPE: ${{ matrix.environment }}
+          STATE_BACKENDS_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' && vars.PROD_STATE_BACKEND_MIGRATED == 'true' }}
+          STATE_BUCKET_AUDIT_PREPARED: ${{ vars.STATE_BUCKET_AUDIT_PREPARED == 'true' }}
+          SHARED_STATE_BACKEND_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' }}
+          REMOVE_SHARED_STORAGE_ADMIN: ${{ vars.REMOVE_SHARED_PROJECT_STORAGE_ADMIN == 'true' }}
+          TF_VAR_slack_webhook_token_revision: ${{ matrix.environment == 'prod' && vars.SLACK_WEBHOOK_TOKEN_REVISION || '1' }}
+          TF_VAR_error_reporting_slack_webhook_revision: ${{ matrix.environment == 'prod' && vars.ERROR_REPORTING_SLACK_WEBHOOK_REVISION || '1' }}
+          TF_VAR_cloudflare_api_token: ${{ matrix.environment == 'prod' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          TF_VAR_human_operator_email: ${{ secrets.HUMAN_OPERATOR_EMAIL }}
+          TF_VAR_billing_administrator_email: ${{ secrets.BILLING_ADMINISTRATOR_EMAIL }}
+          TF_VAR_billing_alert_email: ${{ secrets.BILLING_ALERT_EMAIL }}
+          TF_VAR_gmail_delegated_subject: ${{ secrets.GMAIL_DELEGATED_SUBJECT }}
+        run: |
+          set -euo pipefail
+          if [ "$TERRAFORM_SCOPE" == "shared" ]; then
+            export TF_VAR_state_bucket_audit_prepared="$STATE_BUCKET_AUDIT_PREPARED"
+            export TF_VAR_shared_state_backend_migrated="$SHARED_STATE_BACKEND_MIGRATED"
+            export TF_VAR_state_backends_migrated="$STATE_BACKENDS_MIGRATED"
+            export TF_VAR_remove_shared_project_storage_admin="$REMOVE_SHARED_STORAGE_ADMIN"
+          fi
+          bash "$GITHUB_WORKSPACE/.github/scripts/check-terraform-drift.sh"
+
+      - name: Check standing human production access
+        if: ${{ always() && matrix.environment == 'prod' && steps.auth.outcome == 'success' }}
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          audit_log=$(mktemp "$RUNNER_TEMP/human-access.XXXXXXXX")
+          trap 'rm -f "$audit_log"' EXIT
+          if ! gcloud projects get-iam-policy "$PROJECT_ID" --format=json 2> "$audit_log" | \
+            python3 "$GITHUB_WORKSPACE/scripts/check-human-prod-access.py" >> "$audit_log" 2>&1; then
+            echo '::error::Production human access audit failed; confidential policy diagnostics are not published'
+            exit 1
+          fi
+          echo 'Production human access audit clean.'
+
+  # Summary job
+  summary:
+    name: Deployment Summary
+    needs: [prepare, terraform, terraform-prod, drift]
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (always()) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IS_APPLY: ${{ needs.prepare.outputs.is_apply }}
+      HAS_PROD: ${{ needs.prepare.outputs.has_prod }}
+      ENVIRONMENTS: ${{ needs.prepare.outputs.environments }}
+      TERRAFORM_RESULT: ${{ needs.terraform.result }}
+      TERRAFORM_PROD_RESULT: ${{ needs.terraform-prod.result }}
+      EVENT_NAME: ${{ github.event_name }}
+      DRIFT_RESULT: ${{ needs.drift.result }}
+    steps:
+      - name: Generate Summary
+        run: |
+          {
+            echo "## Infrastructure Deployment Summary"
+            echo ""
+            echo "**Trigger:** $EVENT_NAME"
+            echo "**Apply:** $IS_APPLY"
+            echo "**Environments:** $ENVIRONMENTS"
+            echo ""
+            echo "| Job | Status |"
+            echo "|-----|--------|"
+            echo "| Terraform (shared) | $TERRAFORM_RESULT |"
+            echo "| Full shared/prod drift verification | $DRIFT_RESULT |"
+            if [ "$HAS_PROD" == "true" ]; then
+              echo "| Terraform (prod) | $TERRAFORM_PROD_RESULT |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,424 @@
+# gcp-infrastructure/k8s/temporal/values-prod.yaml
+# Production environment overrides for Temporal
+#
+# Usage (Helm 3, from the repository root):
+#   helm upgrade --install temporal temporal --repo https://go.temporal.io/helm-charts --version 1.5.0 \
+#     -f k8s/temporal/values-base.yaml \
+#     -f k8s/temporal/values-prod.yaml \
+#     --post-renderer scripts/temporal-image-post-renderer.py \
+#     -n temporal-system
+#
+# NOTE: Temporal chart expects component overrides under `server.<component>`,
+# NOT top-level. Using top-level keys silently no-ops and Autopilot fills in
+# its defaults (500m/2Gi).
+
+server:
+  # Explicit component storage requests below avoid Autopilot's 1 GiB default,
+  # which kept idle replicas from fitting on one confidential node. Seven-day
+  # usage peaked below 16 MiB per container; retain the existing 1 GiB cap.
+  # Give Temporal services time to stop accepting work and close pollers cleanly
+  # during GKE node drains. Live pods currently have a 25s termination grace.
+  terminationGracePeriodSeconds: 60
+
+  # Share reliable confidential capacity with the app, worker and TI-bot.
+  affinity: null
+  # Explicit, so Helm owns the list (the chart renders it only when non-empty):
+  # replaces stale amd64 + gke-spot tolerations left from the old Spot affinity,
+  # which made Autopilot cap grace at 25s on these non-Spot nodes.
+  tolerations:
+    - key: cloud.google.com/compute-class
+      operator: Equal
+      value: craftedsignal-confidential-sev-ondemand
+      effect: NoSchedule
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+
+  # --------------------------------------------------------------------------
+  # Dynamic config — background queue tuning for a shared-core Cloud SQL
+  # --------------------------------------------------------------------------
+  # numHistoryShards is 512 (values-base.yaml, immutable after creation) while
+  # prod's Cloud SQL is a single db-g1-small shared with the craftedsignal app
+  # database. On stock defaults every shard independently polls its timer,
+  # transfer and visibility queues and range-deletes acked tasks every 30s, so
+  # 512 shards generate constant load whether or not any workflow is running.
+  #
+  # Measured 2026-07-31: temporal averaged 10 txn/s against Cloud SQL versus
+  # 4 txn/s for the whole craftedsignal app, with CPU hitting 100% and
+  # temporal-history logging ~6,900 errors in 8h — all of it shard bookkeeping
+  # (RangeCompleteTimerTask / GetTimerTasks / UpdateShard / "Failed to lock
+  # shard"), not workflow execution.
+  #
+  # These intervals are the *fallback* cadence: Temporal notifies the queue
+  # processors immediately when new tasks are created, so lengthening them
+  # sheds idle polling without adding latency to the normal path. Acked tasks
+  # linger a little longer before range-deletion, which these tables absorb
+  # easily at this volume.
+  #
+  # Keys and defaults verified against temporalio/server v1.30.2 (the running
+  # image) in common/dynamicconfig/constants.go.
+  dynamicConfig:
+    # Temporal 1.32 keeps expired workflow cache entries until accessed or
+    # displaced unless the background sweeper is enabled at process startup.
+    # The sweeper can stop early at a pinned or unexpired entry, so it does not
+    # guarantee prompt removal of every expired entry.
+    history.cacheBackgroundEvict:
+      - value:
+          Enabled: true
+          LoopInterval: 1m
+          MaxEntryPerCall: 1024
+        constraints: {}
+
+    # Replace the 512 KiB-per-shard event caches with one bounded cache per
+    # history process. The cap is on serialized event size, not Go heap size.
+    # These settings require restarting the history deployment after updating
+    # the dynamic ConfigMap; the chart does not checksum that ConfigMap.
+    history.enableHostLevelEventsCache:
+      - value: true
+        constraints: {}
+    history.eventsHostLevelCacheMaxSizeBytes:
+      - value: 33554432 # 32 MiB per history process
+        constraints: {}
+
+    # Range-deletion of acked tasks. Default 30s x 512 shards x 3 queues was
+    # the dominant source of the RangeComplete* timeouts.
+    history.timerProcessorUpdateAckInterval:
+      - value: "5m" # default 30s
+        constraints: {}
+    history.transferProcessorUpdateAckInterval:
+      - value: "5m" # default 30s
+        constraints: {}
+    # Visibility measured 0 txn/s — effectively idle, so it can back off hardest.
+    history.visibilityProcessorUpdateAckInterval:
+      - value: "10m" # default 30s
+        constraints: {}
+
+    # Fallback poll cadence for each queue processor.
+    history.timerProcessorMaxPollInterval:
+      - value: "15m" # default 5m
+        constraints: {}
+    history.transferProcessorMaxPollInterval:
+      - value: "5m" # default 1m
+        constraints: {}
+    history.visibilityProcessorMaxPollInterval:
+      - value: "10m" # default 1m
+        constraints: {}
+
+    # Shard metadata writes; source of the "UpdateShard failed" errors. A
+    # longer interval means more task replay after a shard reload, which is
+    # safe because Temporal task delivery is already at-least-once.
+    history.shardUpdateMinInterval:
+      - value: "15m" # default 5m
+        constraints: {}
+
+    # One partition per task queue. Extra partitions land on non-root
+    # partitions that contend for the same lock and log "Failed to lock task
+    # queue" (~33 occurrences); volume does not justify partitioning.
+    matching.numTaskqueueReadPartitions:
+      - value: 1
+        constraints: {}
+    matching.numTaskqueueWritePartitions:
+      - value: 1
+        constraints: {}
+
+  # Database connection — pointed at the in-cluster Cloud SQL Auth Proxy.
+  # The proxy fronts Cloud SQL with --auto-iam-authn, so Temporal logs in
+  # as craftedsignal-temporal@craftedsignal-prod.iam without a password.
+  # TLS is terminated inside the proxy → instance; the Temporal-to-proxy
+  # hop is plain TCP within the temporal-system namespace.
+  config:
+    persistence:
+      datastores:
+        default:
+          sql:
+            connectAddr: "cloudsql-proxy.temporal-system:5432"
+            user: "craftedsignal-temporal@craftedsignal-prod.iam"
+            tls:
+              enabled: false
+            maxConns: 20
+            maxConnLifetime: "5m"
+        visibility:
+          sql:
+            connectAddr: "cloudsql-proxy.temporal-system:5432"
+            user: "craftedsignal-temporal@craftedsignal-prod.iam"
+            tls:
+              enabled: false
+            maxConns: 10
+            maxConnLifetime: "5m"
+
+  # --------------------------------------------------------------------------
+  # Frontend (Confidential GKE via ComputeClass; non-Spot ComputeClass)
+  # --------------------------------------------------------------------------
+  frontend:
+    replicaCount: 2
+    deploymentStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    containerSecurityContext:
+      readOnlyRootFilesystem: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    nodeSelector:
+      cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 256Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: frontend
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: frontend
+    # Covered by disjoint component PDBs (k8s/temporal/pdb.yaml). Must be
+    # {}: chart 1.5.0 renders a PDB from any non-empty map and copies it into
+    # spec verbatim (no `enabled` switch), so `enabled: false` yields an empty
+    # PDB that blocks every eviction.
+    podDisruptionBudget: {}
+
+  # --------------------------------------------------------------------------
+  # History (Confidential GKE via ComputeClass; durable state lives in Cloud SQL)
+  # --------------------------------------------------------------------------
+  history:
+    replicaCount: 2
+    deploymentStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    containerSecurityContext:
+      readOnlyRootFilesystem: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    nodeSelector:
+      cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+    resources:
+      requests:
+        cpu: 100m
+        memory: 384Mi
+        ephemeral-storage: 256Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: history
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: history
+    # Covered by disjoint component PDBs (k8s/temporal/pdb.yaml). Must be
+    # {}: chart 1.5.0 renders a PDB from any non-empty map and copies it into
+    # spec verbatim (no `enabled` switch), so `enabled: false` yields an empty
+    # PDB that blocks every eviction.
+    podDisruptionBudget: {}
+
+  # --------------------------------------------------------------------------
+  # Matching (Confidential GKE via ComputeClass; non-Spot ComputeClass)
+  # --------------------------------------------------------------------------
+  matching:
+    replicaCount: 2
+    deploymentStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    containerSecurityContext:
+      readOnlyRootFilesystem: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    nodeSelector:
+      cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 256Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: matching
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: matching
+    # Covered by disjoint component PDBs (k8s/temporal/pdb.yaml). Must be
+    # {}: chart 1.5.0 renders a PDB from any non-empty map and copies it into
+    # spec verbatim (no `enabled` switch), so `enabled: false` yields an empty
+    # PDB that blocks every eviction.
+    podDisruptionBudget: {}
+
+  # --------------------------------------------------------------------------
+  # Worker
+  # --------------------------------------------------------------------------
+  worker:
+    replicaCount: 2
+    deploymentStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    containerSecurityContext:
+      readOnlyRootFilesystem: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    nodeSelector:
+      cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+        ephemeral-storage: 256Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: worker
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: worker
+    # Covered by disjoint component PDBs (k8s/temporal/pdb.yaml). Must be
+    # {}: chart 1.5.0 renders a PDB from any non-empty map and copies it into
+    # spec verbatim (no `enabled` switch), so `enabled: false` yields an empty
+    # PDB that blocks every eviction.
+    podDisruptionBudget: {}
+
+# ------------------------------------------------------------------------------
+# Web UI - Disabled in production (no auth layer; use kubectl port-forward)
+# ------------------------------------------------------------------------------
+web:
+  enabled: false
+
+# ------------------------------------------------------------------------------
+# Admin Tools - Disabled to save resources; use kubectl run for ad-hoc access
+# ------------------------------------------------------------------------------
+admintools:
+  enabled: false
+  # The upstream schema Job reuses admintools.nodeSelector even when
+  # admintools itself is disabled. Share the running Temporal pool so its
+  # inert completion job cannot scale up a separate node just to print a line.
+  nodeSelector:
+    cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
+
+# Keep short-lived Helm schema and test pods small. Without explicit requests,
+# GKE Autopilot defaults each pod to 500m CPU / 2Gi and can add a node just to
+# run a few seconds of setup or a health check.
+schema:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+test:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+# ------------------------------------------------------------------------------
+# Service Account
+# ------------------------------------------------------------------------------
+# Deliberately NOT overridden here — values-base.yaml sets create: false because
+# kubernetes_service_account_v1.temporal in terraform owns this SA (it needs
+# automount_service_account_token = false, which the upstream chart cannot set).
+#
+# This block previously set create: true plus a Workload Identity annotation,
+# which would have made Helm claim an object Terraform already owns and fail the
+# next apply with "invalid ownership metadata". It was never actually applied —
+# the live release renders no ServiceAccount at all — so this is a latent break,
+# not a live one.
+#
+# The annotation was also unnecessary: Cloud SQL auth runs through the
+# cloudsql-proxy deployment, whose own `cloudsql-proxy` SA carries
+# iam.gke.io/gcp-service-account. Temporal reaches the proxy over plain TCP
+# inside the namespace and needs no GCP identity of its own.
+
+# ------------------------------------------------------------------------------
+# Schema
+# ------------------------------------------------------------------------------
+# Schema setup CREATEs DATABASE which IAM users can't do. The temporal /
+# temporal_visibility databases are already provisioned by terraform
+# (the platform module's cloudsql.tf) and the schema is current. createDatabase and
+# manageSchema are disabled per-datastore above (server.config.persistence
+# .datastores.<name>.sql) — the old top-level schema.setup/update Job toggles
+# were removed by the chart (see UPGRADING.md); manageSchema: false is now the
+# only switch needed to keep temporal-sql-tool away from prod's database.

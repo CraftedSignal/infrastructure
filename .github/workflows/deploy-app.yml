@@ -1,0 +1,357 @@
+name: Deploy Application
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('validate-app-pr-{0}', github.event.pull_request.number) || 'production-changes' }}
+  cancel-in-progress: false
+
+on:
+  push:
+    branches: [main]
+    paths: ['k8s/charts/craftedsignal/release-prod.json']
+  pull_request:
+    branches: [main]
+    paths: ['k8s/charts/craftedsignal/release-prod.json']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        type: choice
+        options:
+          - prod
+        default: 'prod'
+      version:
+        description: 'Optional recovery version; must match the committed production release pin.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AR_REGISTRY: europe-west1-docker.pkg.dev
+  AR_IMAGE: craftedsignal-shared/craftedsignal/app
+  HELM_CHART_PATH: k8s/charts/craftedsignal
+  GKE_REGION: europe-west1
+
+jobs:
+  validate-pin:
+    name: Validate release pin
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout proposed deployment data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run deployment pin tests
+        run: python3 -m unittest discover -s .github/tests -p '*_test.py'
+      - name: Validate proposed production pin
+        run: python3 .github/scripts/platform-pin.py --environment prod
+
+  prepare:
+    name: Prepare committed deployment
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      environment: ${{ steps.pin.outputs.environment }}
+      version: ${{ steps.pin.outputs.version }}
+      pinned_digest: ${{ steps.pin.outputs.pinned_digest }}
+    steps:
+      - name: Checkout trusted deployment source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Run deployment pin tests
+        run: python3 -m unittest discover -s .github/tests -p '*_test.py'
+
+      - name: Validate committed deployment pin
+        id: pin
+        env:
+          DEPLOY_ENVIRONMENT: ${{ github.event_name == 'push' && 'prod' || inputs.environment }}
+          DEPLOY_VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/platform-pin.py --environment "$DEPLOY_ENVIRONMENT" --version "$DEPLOY_VERSION"
+
+  mirror:
+    name: Verify Artifact Registry Image
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
+    needs: prepare
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      image_digest: ${{ steps.resolve-image.outputs.image_digest }}
+      ar_digest_image: ${{ steps.resolve-image.outputs.ar_digest_image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
+          service_account: sa-app-image-deploy@craftedsignal-shared.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Login to Artifact Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.AR_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Resolve immutable Artifact Registry image
+        id: resolve-image
+        env:
+          PINNED_DIGEST: ${{ needs.prepare.outputs.pinned_digest }}
+        run: |
+          set -euo pipefail
+          IMAGE_DIGEST="$PINNED_DIGEST"
+          readonly IMAGE_DIGEST
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Artifact Registry returned an invalid manifest digest"
+            exit 1
+          fi
+          DIGEST_IMAGE="${AR_REGISTRY}/${AR_IMAGE}@${IMAGE_DIGEST}"
+          readonly DIGEST_IMAGE
+
+          echo "Resolved ${DIGEST_IMAGE}"
+          echo "image_digest=${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "ar_digest_image=${DIGEST_IMAGE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Scan immutable Artifact Registry image
+        uses: ./.github/actions/scan-image
+        with:
+          image-ref: ${{ steps.resolve-image.outputs.ar_digest_image }}
+          report-name: trivy-app-${{ needs.prepare.outputs.version }}
+
+      - name: Generate Verification Summary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IMAGE_DIGEST: ${{ steps.resolve-image.outputs.image_digest }}
+          AR_DIGEST_IMAGE: ${{ steps.resolve-image.outputs.ar_digest_image }}
+        run: |
+          {
+            echo "## Image Verification Summary"
+            echo ""
+            echo "| Property | Value |"
+            echo "|----------|-------|"
+            echo "| Artifact | \`${AR_REGISTRY}/${AR_IMAGE}:${VERSION}\` |"
+            echo "| Digest | \`${IMAGE_DIGEST}\` |"
+            echo "| Digest image | \`${AR_DIGEST_IMAGE}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Deploy to Production environment
+  deploy-prod:
+    name: Deploy to Production
+    needs: [prepare, mirror]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' && needs.prepare.outputs.environment == 'prod') }}
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
+          audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
+          # Service-account emails are identifiers, not secrets. Keep this
+          # identity distinct from the namespaced Threat Bot deployer.
+          service_account: sa-app-deploy-prod@${{ secrets.GCP_PROJECT_ID_PROD }}.iam.gserviceaccount.com
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          install_components: beta,gke-gcloud-auth-plugin
+
+      - name: Recheck current main before operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Create Binary Authorization attestation
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          ENVIRONMENT_NAME: prod
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          AR_DIGEST_IMAGE: ${{ needs.mirror.outputs.ar_digest_image }}
+        run: |
+          set -euo pipefail
+          ATTESTOR_NOTE="projects/${PROJECT_ID}/notes/craftedsignal-${ENVIRONMENT_NAME}-attestor-note"
+          KMS_KEY_VERSION="projects/${PROJECT_ID}/locations/${GKE_REGION}/keyRings/craftedsignal-${ENVIRONMENT_NAME}/cryptoKeys/binauthz-attestor-key/cryptoKeyVersions/2"
+
+          list_attestation() {
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              gcloud "$@"
+            else
+              gcloud "$@" 2>/dev/null
+            fi
+          }
+          create_attestation() {
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              gcloud "$@"
+            else
+              gcloud "$@" >/dev/null 2>&1
+            fi
+          }
+          if ! EXISTING_ATTESTATION="$(list_attestation beta container binauthz attestations list \
+            --project "${PROJECT_ID}" \
+            --artifact-url "${AR_DIGEST_IMAGE}" \
+            --filter "noteName=${ATTESTOR_NOTE}" \
+            --format 'value(name)' \
+            --limit 1 \
+            --quiet)"; then
+            echo '::error::Attestation lookup failed; inspect privately.'
+            exit 1
+          fi
+          if [[ -n "${EXISTING_ATTESTATION}" ]]; then
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              echo "Attestation already exists: ${EXISTING_ATTESTATION}"
+            else
+              echo 'Existing attestation verified.'
+            fi
+          else
+            if ! create_attestation beta container binauthz attestations sign-and-create \
+              --project "${PROJECT_ID}" \
+              --artifact-url "${AR_DIGEST_IMAGE}" \
+              --note "${ATTESTOR_NOTE}" \
+              --keyversion "${KMS_KEY_VERSION}" \
+              --quiet; then
+              echo '::error::Attestation creation failed; inspect privately.'
+              exit 1
+            fi
+          fi
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395
+        with:
+          cluster_name: craftedsignal-prod
+          location: ${{ env.GKE_REGION }}
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          use_dns_based_endpoint: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
+        with:
+          version: 'v3.14.0'
+
+      - name: Recheck current main before operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Deploy with Helm
+        env:
+          # The chart references pre-provisioned Secrets but never owns their
+          # values. Store Helm state in ConfigMaps so CI cannot read Secrets.
+          HELM_DRIVER: configmap
+          IMAGE_DIGEST: ${{ needs.mirror.outputs.image_digest }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          deploy() {
+            helm upgrade --install craftedsignal "$HELM_CHART_PATH" \
+              --namespace craftedsignal \
+              --values "$HELM_CHART_PATH/values.yaml" \
+              --values "$HELM_CHART_PATH/values-prod.yaml" \
+              --set-string "image.digest=${IMAGE_DIGEST}" \
+              --atomic \
+              --wait \
+              --timeout 35m
+          }
+          if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+            deploy
+          elif deploy >/dev/null 2>&1; then
+            echo 'Helm deployment completed.'
+          else
+            echo '::error::Helm deployment failed; inspect privately.' >&2
+            exit 1
+          fi
+
+      - name: Verify deployment
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          run_check() {
+            if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+              "$@"
+            elif "$@" >/dev/null 2>&1; then
+              echo 'Deployment check passed.'
+            else
+              echo '::error::Deployment check failed; inspect privately.'
+              return 1
+            fi
+          }
+          run_check kubectl rollout status deployment/craftedsignal -n craftedsignal --timeout=5m
+          run_check kubectl rollout status deployment/craftedsignal-worker -n craftedsignal --timeout=5m
+          run_check kubectl get pods -n craftedsignal -l app.kubernetes.io/name=craftedsignal
+
+      - name: Generate Deployment Summary
+        env:
+          AR_IMAGE_FULL: ${{ needs.mirror.outputs.ar_digest_image }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          if [[ "$REPOSITORY_PRIVATE" == 'true' ]]; then
+            {
+              echo "## Production Deployment Summary"
+              echo ""
+              echo "| Property | Value |"
+              echo "|----------|-------|"
+              echo "| Environment | \`production\` |"
+              echo "| Image | \`${AR_IMAGE_FULL}\` |"
+              echo ""
+              echo "### Pod Status"
+              echo '```'
+              kubectl get pods -n craftedsignal -l app.kubernetes.io/name=craftedsignal -o wide
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            if ! kubectl get pods -n craftedsignal -l app.kubernetes.io/name=craftedsignal -o wide >/dev/null 2>&1; then
+              echo '::error::Deployment status query failed; inspect privately.'
+              exit 1
+            fi
+            {
+              echo '## Production Deployment Summary'
+              echo 'Deployment checks passed; pod status retrieved.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,130 @@
+name: Scan and publish container image
+description: Scan one immutable local image and publish that exact image to Artifact Registry
+
+inputs:
+  source-image:
+    description: Local Docker image reference produced or pulled by the workflow
+    required: true
+  target-image:
+    description: Tagged Artifact Registry image reference to publish
+    required: true
+  report-name:
+    description: Name of the uploaded Trivy JSON report artifact
+    required: true
+
+outputs:
+  image-digest:
+    description: Registry digest returned by the successful push
+    value: ${{ steps.publish.outputs.image-digest }}
+  digest-image:
+    description: Immutable Artifact Registry image reference
+    value: ${{ steps.publish.outputs.digest-image }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve immutable source image
+      id: source
+      shell: bash
+      env:
+        SOURCE_IMAGE: ${{ inputs.source-image }}
+        REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        set -euo pipefail
+        readonly SOURCE_IMAGE
+        inspect_source() {
+          docker image inspect --format='{{.Id}}' "${SOURCE_IMAGE}"
+        }
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          SOURCE_IMAGE_ID="$(inspect_source)"
+        elif ! SOURCE_IMAGE_ID="$(inspect_source 2>/dev/null)"; then
+          echo '::error::Could not inspect the source image; inspect privately.' >&2
+          exit 1
+        fi
+        if [[ ! "${SOURCE_IMAGE_ID}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Could not resolve an immutable local image ID for ${SOURCE_IMAGE}"
+          exit 1
+        fi
+        echo "image-id=${SOURCE_IMAGE_ID}" >> "${GITHUB_OUTPUT}"
+
+    - name: Scan immutable source image
+      uses: ./.github/actions/scan-image
+      with:
+        image-ref: ${{ steps.source.outputs.image-id }}
+        report-name: ${{ inputs.report-name }}
+
+    - name: Publish scanned image
+      id: publish
+      shell: bash
+      env:
+        SOURCE_IMAGE_ID: ${{ steps.source.outputs.image-id }}
+        TARGET_IMAGE: ${{ inputs.target-image }}
+        REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        set -euo pipefail
+        readonly SOURCE_IMAGE_ID TARGET_IMAGE
+        inspect_scanned() {
+          docker image inspect --format='{{.Id}}' "${SOURCE_IMAGE_ID}"
+        }
+        tag_scanned() {
+          docker image tag "${SOURCE_IMAGE_ID}" "${TARGET_IMAGE}"
+        }
+        inspect_target() {
+          docker image inspect --format='{{.Id}}' "${TARGET_IMAGE}"
+        }
+        push_target() {
+          docker image push "${TARGET_IMAGE}"
+        }
+
+        if [[ "${TARGET_IMAGE}" != *.pkg.dev/*:* || "${TARGET_IMAGE}" == *"@"* || "${TARGET_IMAGE}" =~ [[:space:]] ]]; then
+          echo "::error::target-image must be a tagged Artifact Registry reference"
+          exit 1
+        fi
+
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          RESOLVED_SOURCE_ID="$(inspect_scanned)"
+        elif ! RESOLVED_SOURCE_ID="$(inspect_scanned 2>/dev/null)"; then
+          echo '::error::Could not inspect the scanned source image.' >&2
+          exit 1
+        fi
+        if [[ "${RESOLVED_SOURCE_ID}" != "${SOURCE_IMAGE_ID}" ]]; then
+          echo "::error::The scanned source image ID changed before publish"
+          exit 1
+        fi
+
+        PUSH_OUTPUT="$(mktemp "${RUNNER_TEMP}/publish-image.XXXXXX")"
+        trap 'rm -f "${PUSH_OUTPUT}"' EXIT
+
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          tag_scanned
+        elif ! tag_scanned >/dev/null 2>&1; then
+          echo '::error::Could not tag the scanned image; inspect privately.' >&2
+          exit 1
+        fi
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          TARGET_IMAGE_ID="$(inspect_target)"
+        elif ! TARGET_IMAGE_ID="$(inspect_target 2>/dev/null)"; then
+          echo '::error::Could not inspect the target image.' >&2
+          exit 1
+        fi
+        if [[ "${TARGET_IMAGE_ID}" != "${SOURCE_IMAGE_ID}" ]]; then
+          echo "::error::The target ref does not point to the scanned source image"
+          exit 1
+        fi
+
+        if [[ "${REPOSITORY_PRIVATE:-}" == 'true' ]]; then
+          push_target 2>&1 | tee "${PUSH_OUTPUT}"
+        elif ! push_target > "${PUSH_OUTPUT}" 2>&1; then
+          echo '::error::Image publication failed; inspect privately.' >&2
+          exit 1
+        fi
+
+        IMAGE_DIGEST="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64})( size:.*)?$/\1/p' "${PUSH_OUTPUT}" | tail -n 1)"
+        if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Artifact Registry did not return an image digest for ${TARGET_IMAGE}"
+          exit 1
+        fi
+
+        TARGET_REPOSITORY="${TARGET_IMAGE%:*}"
+        echo "image-digest=${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"
+        echo "digest-image=${TARGET_REPOSITORY}@${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"

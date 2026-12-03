@@ -1,0 +1,513 @@
+import contextlib
+import datetime as dt
+import io
+import json
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+import urllib.error
+
+import runtime_security as security
+
+
+DIGEST = "sha256:" + "a" * 64
+OTHER = "sha256:" + "b" * 64
+APP = "europe-west1-docker.pkg.dev/example/shared/app"
+IMAGE = APP + "@" + DIGEST
+REGION = "projects/example/locations/europe-west1"
+
+
+def pod():
+    return {
+        "metadata": {"name": "app-abc", "namespace": "production", "labels": {}},
+        "spec": {"nodeName": "node-a", "containers": [{"name": "app", "image": APP + ":current"}]},
+        "status": {"phase": "Running", "containerStatuses": [
+            {"name": "app", "imageID": "docker-pullable://" + IMAGE, "state": {"running": {}}}
+        ]},
+    }
+
+
+def node():
+    return {"metadata": {"name": "node-a"}, "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64"}}}
+
+
+class InventoryTests(unittest.TestCase):
+    def test_database_accepts_go_nanosecond_timestamps_on_supported_local_python(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "metadata.json"
+            path.write_text(json.dumps({"Version": 2, "UpdatedAt": "2026-11-14T13:05:54.014761714Z"}))
+            result = security.verify_database(path, dt.datetime(2026, 11, 14, 21, tzinfo=dt.timezone.utc))
+            self.assertEqual(result["schema_version"], 2)
+
+    def test_scope_skips_only_google_gke_images_used_exclusively_in_system_namespaces(self):
+        managed = {"image": "europe-west1-artifactregistry.gcr.io/gke-release/gke-release/example@" + DIGEST,
+                   "platform": "linux/amd64", "uses": [{"kind": "pod_container", "resource": "gke/kube-system/example", "container": "example"}]}
+        customer = {"image": IMAGE, "platform": "linux/amd64", "uses": [{"kind": "pod_container", "resource": "gke/production/app"}]}
+        temporal = {"image": "docker.io/temporalio/server@" + OTHER, "platform": "linux/amd64", "uses": [{"kind": "pod_container", "resource": "gke/temporal-system/server"}]}
+        selected, excluded = security.select_scan_images([managed, customer, temporal], {"exclude_google_managed_gke": True})
+        self.assertEqual(selected, [customer, temporal])
+        self.assertEqual(excluded[0]["image"], managed["image"])
+        self.assertEqual(excluded[0]["reason"], "google_managed_gke_outside_scan_scope")
+        self.assertEqual(len(managed["uses"]), 1)
+
+    def test_google_image_used_by_customer_and_unrecognized_system_images_stay_in_scan(self):
+        mixed = {"image": "gke.gcr.io/example@" + DIGEST, "platform": "linux/amd64",
+                 "uses": [{"kind": "pod_container", "resource": "gke/kube-system/example"}, {"kind": "pod_container", "resource": "gke/production/example"}]}
+        unknown = {"image": IMAGE, "platform": "linux/amd64", "uses": [{"kind": "pod_container", "resource": "gke/kube-system/custom", "management": "google-managed-addon"}]}
+        self.assertEqual(security.select_scan_images([mixed, unknown], {"exclude_google_managed_gke": True}), ([mixed, unknown], []))
+
+    def test_scope_summary_keeps_excluded_inventory_distinct_from_scanned_coverage(self):
+        image = {"image": IMAGE, "platform": "linux/amd64"}
+        result = security.finish_summary([image], [{"high_critical": 0}], [], {}, excluded=[image], scoped=True)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["expected_images"], 1)
+        self.assertEqual(result["inventory_images"], 2)
+        self.assertEqual(result["excluded_image_count"], 1)
+        self.assertEqual(result["scan_policy"], "customer_and_deployed_third_party")
+
+    def test_observed_digest_and_node_architecture_override_tag_and_runner(self):
+        records = security.gke_records([pod()], [node()])
+        self.assertEqual([(r["image"], r["platform"]) for r in records], [(IMAGE, "linux/amd64")])
+        self.assertNotIn("spec", records[0])
+
+    def test_running_sidecars_init_and_ephemeral_images_are_included(self):
+        value = pod()
+        for spec_key, status_key in [("initContainers", "initContainerStatuses"), ("ephemeralContainers", "ephemeralContainerStatuses")]:
+            value["spec"][spec_key] = [{"name": spec_key, "image": IMAGE}]
+            value["status"][status_key] = [{"name": spec_key, "imageID": IMAGE, "state": {"running": {}}}]
+        self.assertEqual(len(security.gke_records([value], [node()])), 3)
+
+    def test_missing_or_ambiguous_runtime_digest_fails_closed(self):
+        for image_id in ["", "containerd://" + OTHER]:
+            value = pod()
+            value["status"]["containerStatuses"][0]["imageID"] = image_id
+            with self.assertRaises(security.Incomplete):
+                security.gke_records([value], [node()])
+        value = pod()
+        value["spec"]["containers"][0]["image"] = IMAGE
+        value["status"]["containerStatuses"][0]["imageID"] = "containerd://" + DIGEST
+        self.assertEqual(security.gke_records([value], [node()])[0]["image"], IMAGE)
+
+    def test_pending_container_and_missing_node_are_not_a_clean_inventory(self):
+        value = pod()
+        value["status"]["containerStatuses"] = []
+        with self.assertRaises(security.Incomplete):
+            security.gke_records([value], [node()])
+        with self.assertRaises(security.Incomplete):
+            security.gke_records([pod()], [])
+
+    def test_managed_addons_are_classified_but_still_returned_for_scan(self):
+        value = pod()
+        value["metadata"].update(namespace="kube-system", labels={"addonmanager.kubernetes.io/mode": "Reconcile"})
+        records = security.gke_records([value], [node()])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["management"], "google-managed-addon")
+        self.assertEqual(security.gke_records([pod()], [node()])[0]["management"], "customer-or-unclassified")
+
+    def test_cloud_run_includes_split_traffic_and_tagged_zero_percent_revision(self):
+        service = {"name": REGION + "/services/api", "trafficStatuses": [
+            {"revision": "api-one", "percent": 100}, {"revision": "api-two", "percent": 0, "tag": "canary"}
+        ]}
+        calls = []
+        def get_revision(name):
+            calls.append(name)
+            return {"containers": [{"name": "web", "image": IMAGE}, {"name": "sidecar", "image": APP + "@" + OTHER}]}
+        records = security.service_records(service, get_revision)
+        self.assertEqual(len(records), 4)
+        self.assertTrue(all(r["kind"] == "serving_revision" for r in records))
+        self.assertEqual(len(calls), 2)
+        service["reconciling"] = True
+        with self.assertRaises(security.Incomplete):
+            security.service_records(service, get_revision)
+
+    def test_cloud_run_mutable_revision_image_is_not_resolved_from_current_tag(self):
+        service = {"name": REGION + "/services/api", "trafficStatuses": [{"revision": "api-one", "percent": 100}]}
+        with self.assertRaises(security.Incomplete):
+            security.service_records(service, lambda _: {"containers": [{"image": APP + ":current"}]})
+
+    def test_idle_job_is_labelled_configured_and_running_tasks_are_separate(self):
+        job = {"name": REGION + "/jobs/batch", "template": {"template": {"containers": [{"image": IMAGE}]}}}
+        execution = {"name": job["name"] + "/executions/one", "runningCount": 1}
+        task = {"name": execution["name"] + "/tasks/one", "startTime": "2026-11-14T00:00:00Z", "containers": [{"image": APP + "@" + OTHER}]}
+        records = security.job_records(job, lambda _: [execution], lambda _: [task])
+        self.assertEqual([r["kind"] for r in records], ["configured_job", "running_task"])
+        idle = security.job_records(job, lambda _: [], lambda _: self.fail("idle job has no tasks"))
+        self.assertEqual([r["kind"] for r in idle], ["configured_job"])
+        with self.assertRaises(security.Incomplete):
+            security.job_records(job, lambda _: [execution], lambda _: [])
+
+    def test_unfinished_reconciling_executions_and_tasks_fail_coverage(self):
+        job = {"name": REGION + "/jobs/batch", "template": {"template": {"containers": [{"image": IMAGE}]}}}
+        execution = {"name": job["name"] + "/executions/one", "runningCount": 0, "reconciling": True}
+        with self.assertRaisesRegex(security.Incomplete, "cloud_run_reconciling"):
+            security.job_records(job, lambda _: [execution], lambda _: [])
+        execution.update(runningCount=1, reconciling=False)
+        task = {"name": execution["name"] + "/tasks/one", "reconciling": True,
+                "startTime": "2026-11-14T00:00:00Z", "containers": [{"image": IMAGE}]}
+        with self.assertRaisesRegex(security.Incomplete, "cloud_run_reconciling"):
+            security.job_records(job, lambda _: [execution], lambda _: [task])
+        del task["startTime"]
+        with self.assertRaisesRegex(security.Incomplete, "cloud_run_reconciling"):
+            security.job_records(job, lambda _: [execution], lambda _: [task])
+        execution.update(completionTime="2026-11-14T00:00:00Z", reconciling=True)
+        self.assertEqual(len(security.job_records(job, lambda _: [execution], lambda _: [])), 1)
+
+    def test_dedup_keeps_usage_but_does_not_merge_architectures(self):
+        record = security.gke_records([pod()], [node()])[0]
+        other_arch = dict(record, platform="linux/arm64")
+        images = security.deduplicate([record, dict(record, resource="other"), other_arch])
+        self.assertEqual(len(images), 2)
+        self.assertEqual(len(images[0]["uses"]), 2)
+
+    def test_pin_drift_and_missing_required_artifact_are_failures(self):
+        records = security.gke_records([pod()], [node()])
+        pins = {APP: {"image": APP + "@" + OTHER, "required": True}}
+        self.assertEqual(security.pin_issues(records, pins)[0]["code"], "git_pin_drift")
+        self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
+
+    def test_repository_configuration_loads_all_five_canonical_pins(self):
+        root = Path(__file__).resolve().parents[2]
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        pins = security.load_pins(root, config)
+        self.assertEqual(len(pins), 5)
+        platform = json.loads((root / "k8s/charts/craftedsignal/release-prod.json").read_text())
+        repository = platform["image"].split("@", 1)[0]
+        self.assertEqual(pins[repository], {"image": platform["image"], "required": True})
+
+    def test_threat_bot_has_one_canonical_required_pin(self):
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        pin = next(p for p in config["pins"] if p["source"] == "k8s/threat-bot/deployment.yaml")
+        repository = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            manifest = fixture / pin["source"]
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("image: " + repository + "@" + DIGEST + "\n")
+            pins = security.load_pins(fixture, {"pins": [pin]})
+            self.assertEqual(pins, {repository: {"image": repository + "@" + DIGEST, "required": True}})
+            actual = {"image": repository + "@" + DIGEST, "resource": "gke/ti-bot/fixture"}
+            self.assertEqual(security.pin_issues([actual], pins), [])
+            drift = dict(actual, image=repository + "@" + OTHER)
+            self.assertEqual(security.pin_issues([drift], pins)[0]["code"], "git_pin_drift")
+            self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
+            legacy = repository.rsplit("/", 1)[0] + "/ti-bot"
+            issues = security.pin_issues([dict(actual, image=legacy + "@" + DIGEST)], pins)
+            self.assertEqual({item["code"] for item in issues}, {"first_party_git_pin_missing", "required_artifact_missing"})
+
+    def test_threat_bot_rejects_missing_legacy_ambiguous_and_unapproved_pins(self):
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        pin = next(p for p in config["pins"] if p["source"] == "k8s/threat-bot/deployment.yaml")
+        prefix = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/"
+        contents = ["", "image: " + prefix + "other@" + DIGEST + "\n",
+                    "image: " + prefix + "ti-bot@" + DIGEST + "\n",
+                    "image: " + prefix + "threat-bot@" + DIGEST + "\nimage: " + prefix + "threat-bot@" + OTHER + "\n"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / pin["source"]
+            manifest.parent.mkdir(parents=True)
+            for content in contents:
+                manifest.write_text(content)
+                with self.assertRaisesRegex(security.Incomplete, "missing_or_ambiguous_git_pin"):
+                    security.load_pins(root, {"pins": [pin]})
+
+    def test_pagination_is_complete_and_repeated_tokens_fail(self):
+        client = security.ReadOnlyClient("unused", lambda *_: None)
+        pages = iter([{"services": [{"name": "one"}], "nextPageToken": "next"}, {"services": [{"name": "two"}]}])
+        client.get = lambda _: next(pages)
+        self.assertEqual(len(client.list(REGION + "/services", "services")), 2)
+        client.get = lambda _: {"nextPageToken": "same"}
+        with self.assertRaises(security.Incomplete):
+            client.list(REGION + "/services", "services")
+
+
+class ReportTests(unittest.TestCase):
+    def report(self):
+        return {"SchemaVersion": 2, "ArtifactType": "container_image", "Metadata": {
+            "RepoDigests": [IMAGE], "ImageConfig": {"architecture": "amd64", "os": "linux", "config": {"Env": ["PRIVATE_VALUE=never-output"]}}
+        }, "Results": [{"Packages": [{"Name": "pkg"}], "Vulnerabilities": [
+            {"VulnerabilityID": "CVE-2026-0001", "PkgName": "pkg", "InstalledVersion": "1", "Severity": "HIGH", "FixedVersion": ""}
+        ]}]}
+
+    def test_unfixed_high_is_visible_and_image_configuration_is_redacted(self):
+        report = security.sanitize_report(self.report(), IMAGE, "linux/amd64")
+        self.assertEqual(report["high_critical"], 1)
+        self.assertEqual(report["vulnerabilities"][0]["fixed_version"], "")
+        self.assertNotIn("PRIVATE_VALUE", json.dumps(report))
+        self.assertNotIn("Metadata", report)
+
+    def test_mismatched_digest_architecture_or_empty_results_fail(self):
+        for mutate in [
+            lambda r: r["Metadata"].update(RepoDigests=[APP + "@" + OTHER]),
+            lambda r: r["Metadata"]["ImageConfig"].update(architecture="arm64"),
+            lambda r: r.update(Results=[]),
+        ]:
+            report = self.report()
+            mutate(report)
+            with self.assertRaises(security.Incomplete):
+                security.sanitize_report(report, IMAGE, "linux/amd64")
+
+    def test_missing_severity_is_incomplete_instead_of_silently_low_risk(self):
+        report = self.report()
+        del report["Results"][0]["Vulnerabilities"][0]["Severity"]
+        with self.assertRaises(security.Incomplete):
+            security.sanitize_report(report, IMAGE, "linux/amd64")
+
+    def test_policy_fails_unfixed_high_and_missing_scan(self):
+        reports = [security.sanitize_report(self.report(), IMAGE, "linux/amd64")]
+        images = [{"image": IMAGE, "platform": "linux/amd64"}]
+        summary = security.finish_summary(images, reports, [], {})
+        self.assertTrue(summary["complete"])
+        self.assertFalse(summary["passed"])
+        self.assertEqual(summary["high_critical"], 1)
+        self.assertFalse(security.finish_summary(images, [], [], {})["complete"])
+
+    def test_database_age_is_bounded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "metadata.json"
+            now = dt.datetime(2026, 11, 14, tzinfo=dt.timezone.utc)
+            path.write_text(json.dumps({"Version": 2, "UpdatedAt": "2026-11-12T00:00:00Z"}))
+            with self.assertRaises(security.Incomplete):
+                security.verify_database(path, now)
+            path.write_text(json.dumps({"Version": 2, "UpdatedAt": "2026-11-14T00:00:00Z"}))
+            self.assertEqual(security.verify_database(path, now)["schema_version"], 2)
+
+
+class CloudRunScopeTests(unittest.TestCase):
+    def test_service_usage_get_is_fresh_strict_and_selects_only_scope_evidence(self):
+        client = security.ReadOnlyClient("unit-private-token")
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.side_effect = [json.dumps({"name": "projects/123/services/run.googleapis.com", "state": state,
+                                               "config": {"PRIVATE_VALUE": "never-persist"}}).encode()
+                                     for state in ["ENABLED", "DISABLED"]]
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(security.urllib.request, "build_opener", return_value=opener):
+            for state in ["ENABLED", "DISABLED"]:
+                evidence = client.cloud_run_state("example")
+                self.assertEqual(evidence["state"], state)
+                self.assertEqual(set(evidence), {"state", "service", "checked_at"})
+                self.assertNotIn("PRIVATE", json.dumps(evidence))
+        self.assertEqual(opener.open.call_count, 2, "each inventory must obtain fresh service state")
+        for call in opener.open.call_args_list:
+            request = call.args[0]
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.full_url,
+                             "https://serviceusage.googleapis.com/v1/projects/example/services/run.googleapis.com?fields=name,state")
+
+    def test_unknown_service_states_and_permission_failures_are_incomplete_and_private(self):
+        client = security.ReadOnlyClient("unit-private-token")
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(security.urllib.request, "build_opener", return_value=opener):
+            for state in [None, "STATE_UNSPECIFIED", "UNKNOWN", True, []]:
+                response.read.return_value = json.dumps({"name": "projects/123/services/run.googleapis.com", "state": state}).encode()
+                with self.assertRaisesRegex(security.Incomplete, "invalid_cloud_run_api_state"):
+                    client.cloud_run_state("example")
+            opener.open.side_effect = urllib.error.URLError("PRIVATE_RESPONSE unit-private-token")
+            with self.assertRaisesRegex(security.Incomplete, "service_usage_api_failed") as caught:
+                client.cloud_run_state("example")
+            self.assertNotIn("PRIVATE", str(caught.exception))
+
+    def test_disabled_scope_is_explicit_but_unknown_scope_never_passes(self):
+        class Client:
+            def __init__(self, state):
+                self.state, self.calls = state, []
+            def kube_list(self, kind):
+                return [node()] if kind == "nodes" else [pod()]
+            def cloud_run_state(self, project):
+                self.calls.append(("state", project))
+                if self.state == "DENIED":
+                    raise security.Incomplete("service_usage_api_failed")
+                return {"state": self.state, "service": "projects/123/services/run.googleapis.com", "checked_at": "2026-11-14T00:00:00Z"}
+            def list(self, path, key):
+                self.calls.append(("list", path))
+                return []
+        for state, applicable, issue_count in [("DISABLED", "not_applicable", 0), ("ENABLED", "applicable", 0),
+                                                ("UNKNOWN", "incomplete", 1), ("DENIED", "incomplete", 1)]:
+            with self.subTest(state=state):
+                client = Client(state)
+                records, issues, scopes = security.collect(client, {"cloud_run": [{"project": "example", "region": "europe-west1"}]})
+                self.assertEqual(len(records), 1)
+                self.assertEqual(len(issues), issue_count)
+                self.assertEqual(scopes[0]["applicability"], applicable)
+                self.assertEqual(scopes[0]["project"], "example")
+                self.assertEqual(scopes[0]["region"], "europe-west1")
+                self.assertEqual(len([c for c in client.calls if c[0] == "list"]), 2 if state == "ENABLED" else 0)
+                images = security.deduplicate(records)
+                summary = security.finish_summary(images, [{"high_critical": 0}], issues, {})
+                self.assertEqual(summary["complete"], issue_count == 0)
+
+
+class CommandBoundaryTests(unittest.TestCase):
+    def test_main_publishes_explicit_disabled_scope_evidence_without_credentials(self):
+        class Client:
+            def kube_list(self, kind):
+                return [node()] if kind == "nodes" else [pod()]
+            def cloud_run_state(self, _project):
+                return {"state": "DISABLED", "service": "projects/123/services/run.googleapis.com", "checked_at": "2026-11-14T00:00:00Z"}
+            def list(self, *_args):
+                raise AssertionError("disabled Cloud Run scope must not be enumerated")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            previous_sigterm = signal.getsignal(signal.SIGTERM)
+            with mock.patch.object(sys, "argv", ["runtime-security", "--output", str(output)]), \
+                    mock.patch.object(security, "run_command", return_value=b"unit-private-token"), \
+                    mock.patch.object(security, "load_pins", return_value={}), \
+                    mock.patch.object(security, "ReadOnlyClient", return_value=Client()), \
+                    mock.patch.object(security, "scan_images", return_value=([{"high_critical": 0}], [], {})), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(security.main(), 0)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_sigterm)
+            inventory = json.loads((output / "inventory.json").read_text())
+            summary = json.loads((output / "summary.json").read_text())
+            self.assertEqual(inventory["cloud_run_scopes"], summary["cloud_run_scopes"])
+            self.assertEqual(len(summary["cloud_run_scopes"]), 2)
+            self.assertTrue(all(s["applicability"] == "not_applicable" for s in summary["cloud_run_scopes"]))
+            self.assertNotIn("unit-private-token", json.dumps([inventory, summary]))
+
+    def test_timeout_cleans_descendant_after_command_leader_has_exited(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            child = ("import pathlib,time; p=pathlib.Path(" + repr(str(root)) + ");"
+                     "(p/'ready').touch();time.sleep(0.6);(p/'leaked').touch()")
+            leader = ("import subprocess,sys,time,pathlib; subprocess.Popen([sys.executable,'-c'," + repr(child) + "]);"
+                      "p=pathlib.Path(" + repr(str(root / "ready")) + ");"
+                      "\nwhile not p.exists(): time.sleep(0.005)\n")
+            with self.assertRaisesRegex(security.Incomplete, "command_timeout"):
+                security.run_command([sys.executable, "-c", leader], 0.2)
+            self.assertTrue((root / "ready").exists())
+            time.sleep(0.65)
+            self.assertFalse((root / "leaked").exists(), "owned process group survived its exited leader")
+
+    def test_sigterm_unwinds_main_and_removes_private_scratch_and_children(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            child = ("import pathlib,time; p=pathlib.Path(" + repr(str(root)) + ");"
+                     "(p/'ready').touch();time.sleep(0.6);(p/'leaked').touch()")
+            scanner = root / "scanner.py"
+            scanner.write_text("import sys\nsys.path.insert(0," + repr(str(Path(security.__file__).parent)) + ")\n"
+                "import runtime_security as s\nsaved=s.run_command\n"
+                "s.load_pins=lambda *_:{}\n"
+                "s.run_command=lambda *_:b'unit-private-token'\n"
+                "s.collect=lambda *_:([],[],[])\n"
+                "def scan(*args):\n"
+                " saved([sys.executable,'-c'," + repr(child) + "],5)\n"
+                " return [],[],{}\n"
+                "s.scan_images=scan\nraise SystemExit(s.main())\n")
+            process = subprocess.Popen([sys.executable, str(scanner), "--output", str(root / "output"),
+                                        "--scratch", str(root / "scratch")],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 3
+                while not (root / "ready").exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((root / "ready").exists(), "offline command fixture did not start")
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=3), 128 + signal.SIGTERM)
+                self.assertFalse((root / "scratch").exists())
+                summary = json.loads((root / "output" / "summary.json").read_text())
+                self.assertFalse(summary["passed"])
+                self.assertNotIn("unit-private-token", json.dumps(summary))
+                time.sleep(0.65)
+                self.assertFalse((root / "leaked").exists())
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+
+    def test_preexisting_operator_scratch_path_is_not_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, scratch = root / "output", root / "operator-directory"
+            scratch.mkdir()
+            class Client:
+                def kube_list(self, kind):
+                    return [node()] if kind == "nodes" else [pod()]
+                def list(self, _path, _key):
+                    return []
+                def cloud_run_state(self, _project):
+                    return {"state": "ENABLED", "service": "projects/123/services/run.googleapis.com", "checked_at": "2026-11-14T00:00:00Z"}
+            with mock.patch.object(sys, "argv", ["runtime-security", "--output", str(output), "--scratch", str(scratch)]), \
+                    mock.patch.object(security, "run_command", return_value=b"unit-private-token"), \
+                    mock.patch.object(security, "ReadOnlyClient", return_value=Client()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(security.main(), 1)
+            self.assertTrue((output / "inventory.json").exists())
+            self.assertTrue(scratch.is_dir(), "cleanup must only remove a path created by this invocation")
+
+    def test_unexpected_scanner_version_is_rejected_before_fetch_or_scan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def wrong_version(args, timeout, env):
+                if args == ["trivy", "--version"]:
+                    return b"Version: 0.1.0\n"
+                self.fail("unexpected tool must not download a DB or scan")
+            with self.assertRaises(security.Incomplete):
+                security.scan_images([], root, "unit-token", root, wrong_version)
+
+    def test_timeout_and_nonzero_exit_do_not_disclose_stderr(self):
+        for program, timeout in [("import time;time.sleep(1)", 0.02),
+                                 ("import sys;sys.stderr.write('PRIVATE_RESPONSE');sys.exit(3)", 1)]:
+            with self.assertRaises(security.Incomplete) as caught:
+                security.run_command([sys.executable, "-c", program], timeout)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+
+    def test_real_cli_boundary_uses_exact_digest_platform_and_redacts_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, scratch = root / "output", root / "private"
+            output.mkdir(); scratch.mkdir()
+            script = root / "fake_trivy.py"
+            fixture = root / "fixture.json"
+            fixture.write_text(json.dumps(ReportTests().report()))
+            script.write_text('''import datetime,json,os,pathlib,sys
+a=sys.argv[1:]
+if a == ["--version"]:
+ print("Version: 0.75.0");sys.exit(0)
+cache=pathlib.Path(a[a.index("--cache-dir")+1])
+if "--download-db-only" in a:
+ (cache/"db").mkdir(parents=True)
+ (cache/"db"/"metadata.json").write_text(json.dumps({"Version":2,"UpdatedAt":datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+ sys.exit(0)
+assert a[a.index("--platform")+1] == "linux/amd64"
+assert a[a.index("--image-src")+1] == "remote"
+assert a[a.index("--scanners")+1] == "vuln"
+assert "--ignore-unfixed=false" in a and "--list-all-pkgs" in a
+assert pathlib.Path(a[a.index("--ignorefile")+1]).read_text() == ""
+assert os.environ.get("TRIVY_IGNORE_UNFIXED") is None
+assert a[-1] == json.loads(pathlib.Path(sys.argv[0]).with_name("fixture.json").read_text())["Metadata"]["RepoDigests"][0]
+pathlib.Path(a[a.index("--output")+1]).write_text(pathlib.Path(sys.argv[0]).with_name("fixture.json").read_text())
+''')
+            def command(args, timeout, env):
+                return security.run_command([sys.executable, str(script), *args[1:]], timeout, env)
+            with mock.patch.dict("os.environ", {"TRIVY_IGNORE_UNFIXED": "true"}):
+                reports, issues, _ = security.scan_images([{"image": IMAGE, "platform": "linux/amd64"}], output, "unit-private-token", scratch, command)
+            self.assertEqual(issues, [])
+            self.assertEqual(reports[0]["high_critical"], 1)
+            published = (output / "scan-0.json").read_text()
+            self.assertNotIn("PRIVATE_VALUE", published)
+            self.assertNotIn("unit-private-token", published)
+            self.assertFalse(list(scratch.glob("raw-*.json")))
+
+    def test_inventory_keeps_observed_pods_when_another_pod_is_incomplete(self):
+        ready, waiting = pod(), pod()
+        waiting["metadata"]["name"] = "waiting"
+        waiting["status"]["containerStatuses"] = []
+        class Client:
+            def kube_list(self, kind):
+                return [node()] if kind == "nodes" else [ready, waiting]
+        records, issues, scopes = security.collect(Client(), {"cloud_run": []})
+        self.assertEqual(len(records), 1)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(scopes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

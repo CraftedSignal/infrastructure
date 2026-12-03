@@ -1,0 +1,44 @@
+# Copy this file to terraform.tfvars and fill in actual values
+
+project_id                    = "craftedsignal-prod"
+region                        = "europe-west1"
+workload_identity_pool_name   = "projects/SHARED_PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions"
+github_repo                   = "CraftedSignal/infrastructure"
+app_domain                    = "app.craftedsignal.io"
+slack_channel                 = "#alerts-prod"
+# slack_token sourced from Secret Manager (slack-webhook-token)
+allowed_policy_member_domains = ["YOUR_CLOUD_IDENTITY_CUSTOMER_ID"]
+
+# IMPORTANT: Restrict authorized_networks in production to specific IPs
+# Do NOT use 0.0.0.0/0 in production
+authorized_networks = [
+  # {
+  #   cidr = "YOUR_OFFICE_IP/32"
+  #   name = "office"
+  # }
+]
+
+# license_key sourced from Secret Manager (craftedsignal-license-key)
+
+feed_notifier_domain      = "notify.craftedsignal.io"
+feed_notifier_service_url = "https://notify.craftedsignal.io"
+
+# Override only with an immutable, scanned digest; production defaults are pinned.
+# error_reporting_container_image    = "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function@sha256:..."
+# The error-reporting keys and webhook are read from Secret Manager.
+
+# Download gate. The four GitHub App identifiers are required (synthetic here); the image stays
+# unset until the downloads release workflow has published a scanned digest.
+downloads_github_app_id                   = "1000001"
+downloads_github_installation_id          = "20000001"
+downloads_licenses_github_app_id          = "1000002"
+downloads_licenses_github_installation_id = "20000002"
+# downloads_container_image = "europe-west1-docker.pkg.dev/craftedsignal-shared/downloads/downloads@sha256:..."
+
+# Reserved for project budgets. Nothing reads it yet: create the budget in the
+# Billing Console (see terraform/modules/monitoring/budget.tf).
+# billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
+
+# Required private identity inputs (examples only; configure the actual values outside Git).
+human_operator_email = "operator@reserved.example"
+gmail_delegated_subject = "mailer@reserved.example"

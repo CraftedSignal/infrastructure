@@ -1,0 +1,281 @@
+mock_provider "google" {
+  override_during = plan
+
+  # WIF ingress identities depend on this computed provider name. Keep it
+  # known during the mocked plan so the exact identity allowlist is testable.
+  override_resource {
+    target = google_iam_workload_identity_pool.github
+    values = {
+      name = "projects/671785339580/locations/global/workloadIdentityPools/github-actions"
+    }
+  }
+
+  mock_resource "google_access_context_manager_access_policy" {
+    defaults = {
+      name = "123456789"
+    }
+  }
+
+}
+
+mock_provider "time" {
+  override_during = plan
+}
+
+variables {
+  enable_downloads               = true
+  downloads_github_repository_id = "1000000001"
+  github_repository_ids = {
+    "CraftedSignal/infrastructure"  = "1155322151"
+    "CraftedSignal/error-reporting" = "1314699464"
+    "CraftedSignal/platform"        = "1125331223"
+    "CraftedSignal/downloads"       = "1000000001"
+  }
+  human_operator_email        = "operator@reserved.example"
+  billing_administrator_email = "billing-admin@reserved.example"
+  billing_alert_email         = "billing-alerts@reserved.example"
+
+  project_id                 = "craftedsignal-shared"
+  org_id                     = "123456789012"
+  billing_account            = "ABCDEF-123456-ABCDEF"
+  enable_billing_export_view = false
+  operator_access_cidrs      = ["198.51.100.10/32"]
+}
+
+run "production_perimeter_is_enforced_by_default" {
+  command = plan
+  plan_options {
+    target = [google_access_context_manager_service_perimeter.craftedsignal]
+  }
+  assert {
+    condition     = length(google_access_context_manager_service_perimeter.craftedsignal.status) == 1
+    error_message = "Production and shared must have an enforced service perimeter by default."
+  }
+  assert {
+    condition = (
+      google_access_context_manager_service_perimeter.craftedsignal.status[0] == google_access_context_manager_service_perimeter.craftedsignal.spec[0] &&
+      toset(google_access_context_manager_service_perimeter.craftedsignal.status[0].resources) == toset(["projects/589210153874", "projects/671785339580"]) &&
+      toset(google_access_context_manager_service_perimeter.craftedsignal.status[0].restricted_services) == toset([
+        "aiplatform.googleapis.com", "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
+        "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com", "pubsub.googleapis.com",
+        "secretmanager.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com",
+      ])
+    )
+    error_message = "Observation must mirror enforcement exactly, on only the two reviewed projects and eleven services."
+  }
+  assert {
+    condition = alltrue([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      length(policy.ingress_from[0].identities) > 0 &&
+      (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+      !contains(policy.ingress_from[0].identities, "*") &&
+      !contains(policy.ingress_to[0].resources, "*")
+    ])
+    error_message = "Ingress requires exact identities and project destinations, never public or identity/resource wildcards."
+  }
+  assert {
+    condition = toset([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies : policy.title
+      ]) == toset([
+      "ti-bot-runtime", "worker-vertex", "kms-version-cleanup", "feed-notifier-signjwt",
+      "human-operator", "terraform-prod", "terraform-prod-shared", "terraform-shared", "platform-release",
+      "app-image-deploy", "gke-node-image-pull", "github-wif-platform", "github-wif-infrastructure", "cloudsql-backup-checker", "github-wif-cloudsql-backup-check",
+      "runtime-security-inventory", "runtime-security-report-archive", "runtime-security-status", "github-wif-runtime-security", "github-wif-error-reporting",
+      "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
+      "github-wif-downloads", "downloads-release",
+      "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
+    ])
+    error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      contains([for operation in policy.ingress_to[0].operations : operation.service_name], "pubsub.googleapis.com")
+      if policy.title == "terraform-shared-prod-secrets"
+    ])
+    error_message = "The shared provisioner must continue managing production secret-rotation topics/subscriptions after enforcement."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["container.googleapis.com", "artifactregistry.googleapis.com"])
+      if policy.title == "runtime-security-inventory"
+    ])
+    error_message = "The read-only scanner gets only its inventory/image paths; its IAM and RBAC remain separate."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["principalSet://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/attribute.workflow_ref/CraftedSignal/downloads/.github/workflows/release.yml@refs/heads/main"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["iamcredentials.googleapis.com"])
+      if policy.title == "github-wif-downloads"
+    ])
+    error_message = "Only the signed downloads release workflow on main may exchange for its release identity, and only in the shared project."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-downloads-release@craftedsignal-shared.iam.gserviceaccount.com"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["artifactregistry.googleapis.com"]) &&
+      toset(flatten([
+        for operation in policy.ingress_to[0].operations : [for selector in operation.method_selectors : selector.method]
+      ])) == toset(["artifactregistry.googleapis.com/DockerRead", "artifactregistry.googleapis.com/DockerWrite"])
+      if policy.title == "downloads-release"
+    ])
+    error_message = "The downloads release identity gets only image read/write ingress in the shared project."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-cloudsql-backup-checker@${var.prod_project_id}.iam.gserviceaccount.com"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+      anytrue([
+        for operation in policy.ingress_to[0].operations :
+        operation.service_name == "sqladmin.googleapis.com" && toset([for selector in operation.method_selectors : selector.method]) == toset(["*"])
+      ]) &&
+      anytrue([
+        for operation in policy.ingress_to[0].operations :
+        operation.service_name == "logging.googleapis.com" && toset([for selector in operation.method_selectors : selector.method]) == toset(["LoggingServiceV2.WriteLogEntries"])
+      ])
+      if policy.title == "cloudsql-backup-checker"
+    ])
+    error_message = "The checker service account gets only Cloud SQL Admin (method selectors are unsupported) and Logging write ingress in production."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["principalSet://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/attribute.workflow_ref/${var.github_repo}/.github/workflows/cloudsql-backup-check.yml@refs/heads/main"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["iamcredentials.googleapis.com"]) &&
+      toset(flatten([
+        for operation in policy.ingress_to[0].operations : [for selector in operation.method_selectors : selector.method]
+      ])) == toset(["*"])
+      if policy.title == "github-wif-cloudsql-backup-check"
+    ])
+    error_message = "Only the scheduled backup-check workflow may exchange its WIF token for the production checker service account."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["user:operator@reserved.example"]) &&
+      toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["accessPolicies/123456789/accessLevels/operator"])
+      if policy.title == "human-operator"
+    ])
+    error_message = "Human ingress must remain tied to the operator's private network access level."
+  }
+  assert {
+    condition = alltrue([
+      length(google_access_context_manager_service_perimeter.craftedsignal.status[0].egress_policies) == 1,
+      toset(google_access_context_manager_service_perimeter.craftedsignal.status[0].egress_policies[0].egress_to[0].resources) == toset(["projects/342927644502"]),
+      google_access_context_manager_service_perimeter.craftedsignal.status[0].egress_policies[0].egress_to[0].operations[0].service_name == "artifactregistry.googleapis.com",
+      toset([for selector in google_access_context_manager_service_perimeter.craftedsignal.status[0].egress_policies[0].egress_to[0].operations[0].method_selectors : selector.method]) == toset(["artifactregistry.googleapis.com/DockerRead"]),
+    ])
+    error_message = "Perimeter egress must permit only immutable GKE image reads from the reviewed cache project."
+  }
+}
+
+run "dry_run_requires_an_explicit_recovery_choice" {
+  command = plan
+  variables {
+    enforce_vpc_service_controls = false
+  }
+  plan_options {
+    target = [google_access_context_manager_service_perimeter.craftedsignal]
+  }
+  assert {
+    condition = (
+      length(google_access_context_manager_service_perimeter.craftedsignal.status) == 0 &&
+      google_access_context_manager_service_perimeter.craftedsignal.use_explicit_dry_run_spec &&
+      length(google_access_context_manager_service_perimeter.craftedsignal.spec[0].restricted_services) == 11
+    )
+    error_message = "An explicit observation/recovery stage must retain the full candidate boundary."
+  }
+}
+
+run "organization_audit_sink_writer_has_only_logging_write_ingress" {
+  command = plan
+
+  variables {
+    state_audit_organization_sink_writer_identity = "serviceAccount:service-123456789012@gcp-sa-logging.iam.gserviceaccount.com"
+  }
+
+  plan_options {
+    target = [google_access_context_manager_service_perimeter.craftedsignal]
+  }
+
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset([var.state_audit_organization_sink_writer_identity]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["logging.googleapis.com"]) &&
+      toset(flatten([
+        for operation in policy.ingress_to[0].operations : [for selector in operation.method_selectors : selector.method]
+      ])) == toset(["LoggingServiceV2.WriteLogEntries"])
+      if policy.title == "state-audit-org-sink-writer"
+    ])
+    error_message = "The organization sink writer must only write routed audit logs into the shared project."
+  }
+}
+
+run "enforcement_refuses_documentation_only_operator_network" {
+  command = plan
+  variables {
+    operator_access_cidrs = ["192.0.2.1/32"]
+  }
+  plan_options {
+    target = [google_access_context_manager_service_perimeter.craftedsignal]
+  }
+  expect_failures = [google_access_context_manager_service_perimeter.craftedsignal]
+}
+
+run "runtime_report_archive_is_private_and_create_only" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.runtime_security_reports.name == "craftedsignal-runtime-security-reports-671785339580" &&
+      google_storage_bucket.runtime_security_reports.uniform_bucket_level_access &&
+      google_storage_bucket.runtime_security_reports.public_access_prevention == "enforced" &&
+      google_storage_bucket_iam_member.runtime_security_reports_writer.role == "roles/storage.objectCreator" &&
+      google_storage_bucket_iam_member.runtime_security_reports_writer.member == "serviceAccount:sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com" &&
+      toset(local.vpcsc_ingress_rules["runtime-security-report-archive"].operations["storage.googleapis.com"]) == toset(["google.storage.objects.create", "google.storage.buckets.testIamPermissions"])
+    )
+    error_message = "Runtime findings must go to private storage with create-only scanner access."
+  }
+}
+
+run "repository_cutover_keeps_only_exact_wif_subjects" {
+  command = plan
+  variables { infrastructure_rebuild_cutover_enabled = true }
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset([
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/subject/repo:CraftedSignal/infrastructure:ref:refs/heads/main",
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/subject/repo:CraftedSignal@217312886/infrastructure@1155322151:ref:refs/heads/main",
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/github-actions/subject/repo:CraftedSignal@217312886/infrastructure@1477651392:ref:refs/heads/main",
+      ])
+      if policy.title == "github-wif-infrastructure"
+    ])
+    error_message = "Deployment ingress must use only the old legacy and two exact immutable subjects, including rollback."
+  }
+
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset([
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/runtime-security/subject/repo:CraftedSignal/infrastructure:ref:refs/heads/main",
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/runtime-security/subject/repo:CraftedSignal@217312886/infrastructure@1155322151:ref:refs/heads/main",
+        "principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/runtime-security/subject/repo:CraftedSignal@217312886/infrastructure@1477651392:ref:refs/heads/main",
+      ])
+      if policy.title == "github-wif-runtime-security"
+    ])
+    error_message = "Scanner ingress must use only the old legacy and two exact immutable subjects, including rollback."
+  }
+}
