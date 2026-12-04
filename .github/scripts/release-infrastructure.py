@@ -28,6 +28,14 @@ def ancestor(older, newer):
     return result.returncode == 0
 
 
+def main_is_current(revision):
+    main_ref = json.loads(gh('api', f'/repos/{REPOSITORY}/git/ref/heads/main'))
+    if main_ref['object']['sha'] == revision:
+        return True
+    print('Skipped: main advanced while this commit was being validated')
+    return False
+
+
 def require_checks(revision, attempts, interval):
     policy = json.loads(POLICY.read_text())
     rule, = [rule for rule in policy['public_ruleset']['rules']
@@ -47,9 +55,11 @@ def require_checks(revision, attempts, interval):
                     latest[key] = check
         for check in latest.values():
             if check['status'] == 'completed' and check['conclusion'] != 'success':
+                if check['conclusion'] == 'cancelled' and not main_is_current(revision):
+                    return False
                 raise ValueError(f'Required source check failed: {check["name"]}')
         if required == latest.keys() and all(check['status'] == 'completed' for check in latest.values()):
-            return
+            return True
         if attempt + 1 < attempts:
             time.sleep(interval)
     raise ValueError('Required source checks are not complete for this commit')
@@ -60,7 +70,8 @@ def publish(revision, attempts=20, interval=15):
         raise ValueError('The checkout must match the validated source SHA')
     if git('rev-parse', '--is-shallow-repository') != 'false':
         raise ValueError('Release publication requires full Git history')
-    require_checks(revision, attempts, interval)
+    if not main_is_current(revision) or not require_checks(revision, attempts, interval):
+        return
     versions = sorted((tuple(map(int, match.groups())), tag)
                       for tag in git('tag', '--list').splitlines()
                       if (match := VERSION.fullmatch(tag)))
@@ -96,9 +107,7 @@ def publish(revision, attempts=20, interval=15):
                 return
     # GITHUB_TOKEN cannot tag an older workflow revision after main advances.
     # Coalesce superseded pushes instead of requiring a separate write token.
-    main_ref = json.loads(gh('api', f'/repos/{REPOSITORY}/git/ref/heads/main'))
-    if main_ref['object']['sha'] != revision:
-        print('Skipped: main advanced while this commit was being validated')
+    if not main_is_current(revision):
         return
     command = ['release', 'create', tag, '--repo', REPOSITORY, '--target', revision,
                '--title', tag, '--generate-notes', '--latest', '--notes',

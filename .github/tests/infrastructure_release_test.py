@@ -1,5 +1,7 @@
 """Exercise snapshot publication against real Git history without GitHub writes."""
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -215,9 +217,46 @@ class InfrastructureReleaseTest(unittest.TestCase):
         self.assertEqual(self.created, [])
 
     def test_main_advancing_before_publication_skips_the_superseded_source(self):
-        self.main_revision = self.commit('later main source with workflow changes')
+        newer = self.commit('later main source with workflow changes')
         self.git('checkout', '-q', self.revision)
+        original = self.github
+
+        def advance_after_release_lookup(*args):
+            if len(args) > 3 and '/releases?' in args[3]:
+                self.main_revision = newer
+            return original(*args)
+
+        self.release.gh.side_effect = advance_after_release_lookup
         self.publish()
+        self.assertEqual(self.created, [])
+
+    def test_superseded_commit_skips_before_polling_cancelled_checks(self):
+        self.checks[0]['conclusion'] = 'cancelled'
+        self.main_revision = self.commit('later main source')
+        self.git('checkout', '-q', self.revision)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.publish()
+        self.assertIn('Skipped:', output.getvalue())
+        self.assertEqual(self.polls, 0)
+        self.assertEqual(self.created, [])
+
+    def test_cancelled_check_after_main_advances_skips_publication(self):
+        self.checks[0]['conclusion'] = 'cancelled'
+        newer = self.commit('later main source')
+        self.git('checkout', '-q', self.revision)
+        original = self.github
+
+        def advance_during_poll(*args):
+            if len(args) > 3 and '/check-runs?' in args[3]:
+                self.main_revision = newer
+            return original(*args)
+
+        self.release.gh.side_effect = advance_during_poll
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.publish()
+        self.assertIn('Skipped:', output.getvalue())
         self.assertEqual(self.created, [])
 
 
