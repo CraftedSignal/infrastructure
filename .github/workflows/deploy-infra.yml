@@ -336,11 +336,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Require Cloud Storage data-access audit logs
         if: matrix.environment == 'shared'
@@ -706,11 +706,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Require production Cloud Storage data-access audit logs
         env:
@@ -1098,11 +1098,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ matrix.environment == 'shared' && secrets.GCP_SERVICE_ACCOUNT || secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Require reviewed operator access CIDRs
         if: matrix.environment == 'shared'

@@ -4,6 +4,7 @@ No cluster access: selector and named-port matching use synthetic endpoints.
 Terraform expressions are not evaluated; only the existing namespace/SQL address
 references are substituted, and every other expression fails closed in tests.
 """
+import copy
 import ipaddress
 import json
 from pathlib import Path
@@ -112,8 +113,8 @@ class WorkloadNetworkTest(unittest.TestCase):
                     body = yaml.safe_load(yaml.safe_dump(body).replace(
                         "${module.platform.cloudsql_private_ip_address}", "10.98.0.2"))
                     cls.temporal_policies.append(body)
-        if len(cls.temporal_policies) != 7:
-            raise AssertionError("Expected all seven Terraform Temporal policies; parser or source changed")
+        if len(cls.temporal_policies) != 8:
+            raise AssertionError("Expected all eight Terraform Temporal policies; parser or source changed")
         cls.temporal_policies.append(yaml.safe_load((ROOT / "k8s/temporal/cloudsql-proxy-netpol.yaml").read_text()))
         cls.servers = {}
         for component, rpc, member in [("frontend", 7233, 6933), ("history", 7234, 6934),
@@ -164,6 +165,70 @@ class WorkloadNetworkTest(unittest.TestCase):
             for port in [7233, 6933, 9090]:
                 self.assertFalse(allows(self.temporal_policies, src, self.proxy, port))
                 self.assertFalse(allows(self.temporal_policies, src, endpoint("temporal-system"), port))
+
+    def test_temporal_named_ingress_ports_exist_on_every_selected_server(self):
+        # An unresolved name grants no traffic, but Cilium warns for each selected
+        # endpoint. Workers have membership/metrics and no RPC container port.
+        for policy in self.temporal_policies:
+            for component, server in self.servers.items():
+                if not labels_match(policy["spec"]["podSelector"], server["labels"]):
+                    continue
+                for rule in policy["spec"].get("ingress", []):
+                    for port in rule.get("ports", []):
+                        name = str(port.get("port", ""))
+                        if name and not name.isdigit():
+                            self.assertIn(name, server["ports"],
+                                          (policy["metadata"]["name"], component, name))
+
+    def test_temporal_rpc_split_preserves_previous_effective_traffic(self):
+        current_internal = next(p for p in self.temporal_policies
+                                if p["metadata"]["name"] == "allow-temporal-internal")
+        self.assertEqual(current_internal.get("depends_on"),
+                         "${kubernetes_network_policy_v1.temporal_allow_rpc}")
+        previous = copy.deepcopy([p for p in self.temporal_policies
+                                  if p["metadata"]["name"] != "allow-temporal-rpc"])
+        internal = next(p for p in previous if p["metadata"]["name"] == "allow-temporal-internal")
+        # The previous policy selected all four components for both named ports.
+        # Reconstruct that ingress independently of the new split's selectors.
+        peers = {"matchLabels": {"app.kubernetes.io/name": "temporal",
+                                  "app.kubernetes.io/instance": "temporal"},
+                 "matchExpressions": [{"key": "app.kubernetes.io/component", "operator": "In",
+                                       "values": ["frontend", "history", "matching", "worker"]}]}
+        internal["spec"]["podSelector"] = peers
+        internal["spec"]["ingress"] = [{"from": [{"podSelector": peers}],
+                                        "ports": [{"protocol": "TCP", "port": "rpc"},
+                                                  {"protocol": "TCP", "port": "membership"}]}]
+        # Terraform creates the replacement RPC grant before updating the old
+        # policy, so the intermediate union must preserve traffic too.
+        staged = previous + [next(p for p in self.temporal_policies
+                                  if p["metadata"]["name"] == "allow-temporal-rpc")]
+        endpoints = list(self.servers.values())
+        # Exercise incorrect release/name/component and namespace, not just peers
+        # whose ingress is expected to succeed.
+        for field, value in [("app.kubernetes.io/name", "unrelated"),
+                             ("app.kubernetes.io/instance", "other-release"),
+                             ("app.kubernetes.io/component", "unknown")]:
+            pod = copy.deepcopy(self.servers["frontend"])
+            pod["labels"][field] = value
+            endpoints.append(pod)
+        endpoints.extend([endpoint("temporal-system"),
+                          endpoint("other-namespace", self.servers["frontend"]["labels"],
+                                   ports=self.servers["frontend"]["ports"])])
+        ports = {22, 443, 5432, 7239, 7243, 9090}
+        ports.update(port for server in self.servers.values() for port in server["ports"].values())
+        for subject in endpoints:
+            for other in endpoints:
+                for direction in ["ingress", "egress"]:
+                    for protocol in ["TCP", "UDP"]:
+                        for port in ports:
+                            self.assertEqual(
+                                allows(self.temporal_policies, subject, other, port, direction, protocol),
+                                allows(previous, subject, other, port, direction, protocol),
+                                (subject, other, direction, protocol, port))
+                            self.assertEqual(
+                                allows(staged, subject, other, port, direction, protocol),
+                                allows(previous, subject, other, port, direction, protocol),
+                                ("create-before-update", subject, other, direction, protocol, port))
 
     def test_temporal_proxy_only_database_clients_and_expected_egress(self):
         schema = endpoint("temporal-system", {"app.kubernetes.io/name": "temporal-schema-update"})

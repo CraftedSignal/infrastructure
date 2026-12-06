@@ -48,6 +48,7 @@ jobs:
           python3 -m unittest discover -s .github/tests -p '*_test.py'
           python3 -m unittest discover -s .github/tests -p 'test_*.py'
           python3 -m unittest discover -s tools/runtime-security -p 'test_*.py'
+          python3 -m unittest discover -s tools/temporal-server -p 'test_*.py'
       - name: Test workload network boundaries without cluster access
         run: |
           python3 -m venv "$RUNNER_TEMP/network-tests"

@@ -2404,6 +2404,12 @@ resource "google_monitoring_alert_policy" "compute_config_changes" {
           OR protoPayload.methodName:"compute.instances.stop"
         )
         AND NOT protoPayload.authenticationInfo.principalEmail=~"container-engine-robot"
+        AND NOT (
+          protoPayload.methodName="v1.compute.instances.insert"
+          AND protoPayload.authenticationInfo.principalEmail="cloud-kubernetes-cluster-server@system.gserviceaccount.com"
+          AND protoPayload.metadata.isKubernetesControlPlaneVM="true"
+          AND protoPayload.metadata.parentResource.parentResourceType="gke_cluster"
+        )
       EOT
 
       label_extractors = {

@@ -1,0 +1,61 @@
+{
+  "alpine_version": "3.24",
+  "index_sha256": "5417b3dac26b2e97d213626810f93ce4a037bd5f0fa0dd859e6eb45c012b3801",
+  "packages": [
+    {
+      "architecture": "x86_64",
+      "filename": "busybox-1.37.0-r32.apk",
+      "name": "busybox",
+      "sha256": "5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b",
+      "size": 504768,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
+    },
+    {
+      "architecture": "noarch",
+      "filename": "busybox-binsh-1.37.0-r32.apk",
+      "name": "busybox-binsh",
+      "sha256": "d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b",
+      "size": 1565,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
+    },
+    {
+      "architecture": "x86_64",
+      "filename": "libcrypto3-3.5.10-r0.apk",
+      "name": "libcrypto3",
+      "sha256": "4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817",
+      "size": 1981271,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.10-r0.apk",
+      "version": "3.5.10-r0"
+    },
+    {
+      "architecture": "x86_64",
+      "filename": "libssl3-3.5.10-r0.apk",
+      "name": "libssl3",
+      "sha256": "f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4",
+      "size": 383411,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.10-r0.apk",
+      "version": "3.5.10-r0"
+    },
+    {
+      "architecture": "x86_64",
+      "filename": "ssl_client-1.37.0-r32.apk",
+      "name": "ssl_client",
+      "sha256": "4e3079af6bfb7ff406283fca446100744543defdbae4baa61b1787028e4d7739",
+      "size": 4683,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
+    },
+    {
+      "architecture": "x86_64",
+      "filename": "zlib-1.4-r0.apk",
+      "name": "zlib",
+      "sha256": "7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb",
+      "size": 56761,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk",
+      "version": "1.4-r0"
+    }
+  ],
+  "repository": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64"
+}

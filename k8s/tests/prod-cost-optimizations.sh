@@ -26,6 +26,7 @@ expected_docker_directories = %w[
   /k8s/base
   /k8s/temporal
   /tools/kms-version-cleanup
+  /tools/temporal-server
 ]
 expected_docker_directories.each do |directory|
   abort "Dependabot: missing Docker coverage for #{directory}" unless docker_directories.include?(directory)
@@ -194,8 +195,8 @@ temporal_values = YAML.load_file(File.join(root, "k8s/temporal/values-prod.yaml"
 temporal = temporal_values.fetch("server")
 base_temporal_values = YAML.load_file(File.join(root, "k8s/temporal/values-base.yaml"))
 assert_equal(
-  base_temporal_values.dig("server", "image", "tag"),
-  "1.32.2@sha256:7bf69188a6232fea14869b9cef3d94aa82a1601d99517f7e86c71f22da4e0670",
+  "#{base_temporal_values.dig("server", "image", "repository")}:#{base_temporal_values.dig("server", "image", "tag")}",
+  "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server:1.32.2-craftedsignal.3@sha256:e95aab7fb120fe2d732956e23e023951759d8f5d399c2aaa1e668b28f4d17520",
   "Temporal server image",
 )
 ADMIN_TOOLS_REF = "temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754"

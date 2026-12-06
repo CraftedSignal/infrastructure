@@ -1004,9 +1004,10 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
       }
     }
     policy_types = ["Ingress", "Egress"]
-    # Ingress names resolve locally. Cilium skips egress names when the same
-    # name maps to different component ports, so use exact numeric destinations.
-    # No HTTP, metrics, SQL or arbitrary same-namespace ports are opened.
+    # Membership exists on every server. RPC ingress is scoped separately to
+    # components that declare it, avoiding unresolved named ports on workers.
+    # Cilium skips egress names shared by different component port numbers, so
+    # keep exact numeric destinations. No HTTP, metrics or SQL ports are opened.
     ingress {
       from {
         pod_selector {
@@ -1020,10 +1021,6 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
             values   = ["frontend", "history", "matching", "worker"]
           }
         }
-      }
-      ports {
-        protocol = "TCP"
-        port     = "rpc"
       }
       ports {
         protocol = "TCP"
@@ -1100,6 +1097,50 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
       ports {
         protocol = "TCP"
         port     = "6939"
+      }
+    }
+  }
+
+  # Install the replacement RPC grant before removing it from this policy.
+  depends_on = [kubernetes_network_policy_v1.temporal_allow_rpc]
+}
+
+resource "kubernetes_network_policy_v1" "temporal_allow_rpc" {
+  metadata {
+    name      = "allow-temporal-rpc"
+    namespace = kubernetes_namespace_v1.temporal.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/name"     = "temporal"
+        "app.kubernetes.io/instance" = "temporal"
+      }
+      match_expressions {
+        key      = "app.kubernetes.io/component"
+        operator = "In"
+        values   = ["frontend", "history", "matching"]
+      }
+    }
+    policy_types = ["Ingress"]
+    ingress {
+      from {
+        pod_selector {
+          match_labels = {
+            "app.kubernetes.io/name"     = "temporal"
+            "app.kubernetes.io/instance" = "temporal"
+          }
+          match_expressions {
+            key      = "app.kubernetes.io/component"
+            operator = "In"
+            values   = ["frontend", "history", "matching", "worker"]
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = "rpc"
       }
     }
   }

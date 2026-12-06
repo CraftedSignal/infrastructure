@@ -1,0 +1,145 @@
+diff --git a/internal/internal_task_handlers.go b/internal/internal_task_handlers.go
+index 380aed6..7176428 100644
+--- a/internal/internal_task_handlers.go
++++ b/internal/internal_task_handlers.go
+@@ -2129,6 +2129,13 @@ func (i *temporalInvoker) Heartbeat(ctx context.Context, details *commonpb.Paylo
+ 	i.Lock()
+ 	defer i.Unlock()
+ 
++	// A batch timer may have selected its send branch before Close acquired the lock.
++	select {
++	case <-i.closeCh:
++		return nil
++	default:
++	}
++
+ 	if i.hbBatchEndTimer != nil && !skipBatching {
+ 		// If we have started batching window, keep track of last reported progress.
+ 		i.lastDetailsToReport = &details
+@@ -2359,10 +2366,17 @@ func (ath *activityTaskHandlerImpl) Execute(taskQueue string, t *workflowservice
+ 
+ 	// We must capture the context here because it is changed later to one that is
+ 	// cancelled when the activity is done
+-	defer func(ctx context.Context) {
++	heartbeatCtx := ctx
++	invokerClosed := false
++	closeInvoker := func() {
++		if invokerClosed {
++			return
++		}
++		invokerClosed = true
+ 		_, activityCompleted := result.(*workflowservice.RespondActivityTaskCompletedRequest)
+-		invoker.Close(ctx, !activityCompleted) // flush buffered heartbeat if activity was not successfully completed.
+-	}(ctx)
++		invoker.Close(heartbeatCtx, !activityCompleted) // flush buffered heartbeat if activity was not successfully completed.
++	}
++	defer closeInvoker()
+ 
+ 	activityImplementation := ath.getActivity(activityType)
+ 	if activityImplementation == nil {
+@@ -2402,6 +2416,8 @@ func (ath *activityTaskHandlerImpl) Execute(taskQueue string, t *workflowservice
+ 	info := getActivityEnv(ctx)
+ 	ctx, dlCancelFunc := context.WithDeadline(ctx, info.deadline)
+ 	defer dlCancelFunc()
++	// Drain in-flight heartbeats before canceling the context they use.
++	defer closeInvoker()
+ 
+ 	output, err := activityImplementation.Execute(ctx, t.Input)
+ 	// Check if context canceled at a higher level before we cancel it ourselves
+@@ -2417,8 +2433,7 @@ func (ath *activityTaskHandlerImpl) Execute(taskQueue string, t *workflowservice
+ 	// ErrWorkerShutdown or ErrActivityPaused
+ 	isActivityCanceled := ctx.Err() == context.Canceled && IsCanceledError(context.Cause(ctx))
+ 
+-	dlCancelFunc()
+-	if <-ctx.Done(); ctx.Err() == context.DeadlineExceeded {
++	if ctx.Err() == context.DeadlineExceeded {
+ 		ath.logger.Info("Activity complete after timeout.",
+ 			tagWorkflowID, t.WorkflowExecution.GetWorkflowId(),
+ 			tagRunID, t.WorkflowExecution.GetRunId(),
+diff --git a/internal/internal_task_handlers_test.go b/internal/internal_task_handlers_test.go
+index 6479736..9d619d1 100644
+--- a/internal/internal_task_handlers_test.go
++++ b/internal/internal_task_handlers_test.go
+@@ -14,6 +14,7 @@ import (
+ 	"github.com/google/uuid"
+ 	"github.com/stretchr/testify/require"
+ 	"github.com/stretchr/testify/suite"
++	"google.golang.org/grpc"
+ 	"google.golang.org/protobuf/proto"
+ 	"google.golang.org/protobuf/types/known/durationpb"
+ 	"google.golang.org/protobuf/types/known/timestamppb"
+@@ -2004,6 +2005,74 @@ func (t *TaskHandlersTestSuite) TestHeartBeat_NilResponseWithError() {
+ 	t.IsType(&serviceerror.NotFound{}, heartbeatErr, "heartbeatErr must be of type NotFound.")
+ }
+ 
++func TestHeartBeat_AfterCloseDoesNotSend(t *testing.T) {
++	for _, canceled := range []bool{false, true} {
++		t.Run(fmt.Sprintf("canceled=%v", canceled), func(t *testing.T) {
++			mockCtrl := gomock.NewController(t)
++			mockService := workflowservicemock.NewMockWorkflowServiceClient(mockCtrl)
++			invoker := newServiceInvoker(nil, "test", mockService, metrics.NopHandler, func(error) {}, time.Hour,
++				make(chan struct{}), "default", &atomic.Bool{}, nil, nil)
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			ctx, err := newActivityContext(ctx, nil, &activityEnvironment{serviceInvoker: invoker, logger: ilog.NewNopLogger()})
++			require.NoError(t, err)
++			invoker.Close(ctx, false)
++			if canceled {
++				cancel()
++			}
++			// A batch timer may already have selected its send branch when Close runs.
++			require.NoError(t, invoker.Heartbeat(ctx, nil, false))
++		})
++	}
++}
++
++func TestActivityCompletionDoesNotCancelInflightHeartbeat(t *testing.T) {
++	mockCtrl := gomock.NewController(t)
++	mockService := workflowservicemock.NewMockWorkflowServiceClient(mockCtrl)
++	heartbeatStarted := make(chan struct{})
++	heartbeatCanceled := make(chan bool, 1)
++	mockService.EXPECT().RecordActivityTaskHeartbeat(gomock.Any(), gomock.Any(), gomock.Any()).
++		Return(&workflowservice.RecordActivityTaskHeartbeatResponse{}, nil)
++	mockService.EXPECT().RecordActivityTaskHeartbeat(gomock.Any(), gomock.Any(), gomock.Any()).
++		DoAndReturn(func(ctx context.Context, _ *workflowservice.RecordActivityTaskHeartbeatRequest, _ ...grpc.CallOption) (*workflowservice.RecordActivityTaskHeartbeatResponse, error) {
++			close(heartbeatStarted)
++			select {
++			case <-ctx.Done():
++				heartbeatCanceled <- true
++				return nil, ctx.Err()
++			case <-time.After(100 * time.Millisecond):
++				heartbeatCanceled <- false
++				return &workflowservice.RecordActivityTaskHeartbeatResponse{}, nil
++			}
++		})
++	registry := newRegistry()
++	registry.RegisterActivityWithOptions(func(ctx context.Context) error {
++		RecordActivityHeartbeat(ctx, "first")
++		RecordActivityHeartbeat(ctx, "buffered")
++		<-heartbeatStarted
++		return nil
++	}, RegisterActivityOptions{Name: "test"})
++	params := workerExecutionParameters{
++		TaskQueue: "test", Namespace: "default", Identity: "test",
++		Logger: ilog.NewNopLogger(), MetricsHandler: metrics.NopHandler,
++		DataConverter: converter.GetDefaultDataConverter(), FailureConverter: GetDefaultFailureConverter(),
++		DefaultHeartbeatThrottleInterval: time.Millisecond, MaxHeartbeatThrottleInterval: time.Millisecond,
++	}
++	client := WorkflowClient{workflowService: mockService, excludeInternalFromRetry: &atomic.Bool{}}
++	handler := newActivityTaskHandler(&client, params, registry)
++	now := timestamppb.Now()
++	result, err := handler.Execute("test", &workflowservice.PollActivityTaskQueueResponse{
++		TaskToken: []byte("test"), ActivityType: &commonpb.ActivityType{Name: "test"},
++		WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: "workflow", RunId: "run"},
++		WorkflowType:      &commonpb.WorkflowType{Name: "workflow"},
++		ScheduledTime:     now, StartedTime: now,
++		StartToCloseTimeout: durationpb.New(5 * time.Second), ScheduleToCloseTimeout: durationpb.New(5 * time.Second),
++	})
++	require.NoError(t, err)
++	require.IsType(t, &workflowservice.RespondActivityTaskCompletedRequest{}, result)
++	require.False(t, <-heartbeatCanceled, "activity completion must stop heartbeat sends before canceling their context")
++}
++
+ func (t *TaskHandlersTestSuite) TestHeartBeat_NilResponseWithNamespaceNotActiveError() {
+ 	mockCtrl := gomock.NewController(t.T())
+ 	mockService := workflowservicemock.NewMockWorkflowServiceClient(mockCtrl)
