@@ -48,10 +48,13 @@ actual execution are verified.
   other projects/regions, dormant GKE workload templates or completed jobs.
 * Actual digest/platform pairs are deduplicated, retaining their workload uses.
   All observed known first-party artifacts are compared with their current Git
-  pins. Missing required app/Threat Bot/notifier artifacts, drift or untracked
+  pins. Missing required app/Threat Bot/notifier/Temporal artifacts, drift or untracked
   first-party repositories fail. First-party pins currently describe single
   platform manifests; a future index/child-manifest mismatch needs explicit
   verification rather than silently accepting a different digest.
+  The private Temporal server pin reads the approved release tag and digest
+  from `server.image` in `k8s/temporal/values-base.yaml`; its frontend, history,
+  matching and worker uses remain vulnerability scan targets.
 * Every HIGH/CRITICAL vulnerability in the selected scan scope fails, including vulnerabilities with no
   fixed version. Lower severities and unfixed status remain in sanitized reports.
   Missing images, API gaps, races, architecture/digest mismatches, stale DBs,

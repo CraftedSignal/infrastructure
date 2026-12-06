@@ -23,6 +23,12 @@
       "required": true
     },
     {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server",
+      "source": "k8s/temporal/values-base.yaml",
+      "digest_marker": "tag: 1.32.2-craftedsignal.3@sha256:",
+      "required": true
+    },
+    {
       "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup",
       "source": "terraform/environments/prod/kms_version_cleanup.tf"
     },
