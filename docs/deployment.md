@@ -86,6 +86,18 @@ reverse migrations.
 Temporal configuration is in [`k8s/temporal/`](../k8s/temporal/). Review schema
 compatibility and committed chart/image versions before upgrades.
 
+Render the standalone Cloud SQL proxy and maintenance manifests through the
+same image post-renderer before applying them. Source tags retain readable
+versions; admission requires their exact digest-only references. For example:
+
+```sh
+python3 scripts/temporal-image-post-renderer.py < k8s/temporal/cloudsql-proxy.yaml | kubectl apply -f -
+```
+
+Review the exact vendor digest in the Binary Authorization policy first. Keep
+blocking enforcement and the previous digest available during the rollout and
+rollback window.
+
 Threat Bot uses `deploy-threat-bot.yml` and the authoritative `k8s/threat-bot/`
 manifests. Public application releases are automatic; production remains a
 separate reviewed import and rollout. `action=publish` validates the released

@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RENDERER = ROOT / "scripts/temporal-image-post-renderer.py"
 DIGEST = "sha256:" + "a" * 64
+PRIVATE_SERVER = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
 
 
 class TemporalImageRenderTest(unittest.TestCase):
@@ -38,6 +39,62 @@ class TemporalImageRenderTest(unittest.TestCase):
         result = self.render(manifest)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, manifest)
+
+    def test_private_server_uses_exact_repository_and_digest(self):
+        for tag in ["1.32.2-craftedsignal.1", None]:
+            reference = f"{PRIVATE_SERVER}:{tag}@{DIGEST}" if tag else f"{PRIVATE_SERVER}@{DIGEST}"
+            with self.subTest(reference=reference):
+                result = self.render(f'  image: "{reference}" # patched server\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f'  image: "{PRIVATE_SERVER}@{DIGEST}" # patched server\n')
+
+    def test_approved_maintenance_images_use_digest_only_references(self):
+        for repository, tag in [
+            ("gcr.io/cloud-sql-connectors/cloud-sql-proxy", "2.28.2"),
+            ("docker.io/library/postgres", "15.15"),
+        ]:
+            for reference in [f"{repository}:{tag}@{DIGEST}", f"{repository}@{DIGEST}"]:
+                with self.subTest(reference=reference):
+                    result = self.render(f"  image: {reference}\n")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, f"  image: {repository}@{DIGEST}\n")
+
+    def test_maintenance_image_digest_is_required(self):
+        for reference in [
+            "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2",
+            "docker.io/library/postgres:15.15",
+            "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:abc",
+            "docker.io/library/postgres@sha256:abc",
+        ]:
+            with self.subTest(reference=reference):
+                result = self.render(f"  image: {reference}\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("exact sha256", result.stderr)
+
+    def test_private_server_rejects_mutable_or_malformed_images(self):
+        for reference in [
+            f"{PRIVATE_SERVER}:latest",
+            f"{PRIVATE_SERVER}:1.32.2@sha256:abc",
+            f"{PRIVATE_SERVER}@sha512:" + "a" * 128,
+            f"{PRIVATE_SERVER}@sha256:" + "A" * 64,
+        ]:
+            with self.subTest(reference=reference):
+                result = self.render(f"  image: {reference}\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
+    def test_unrelated_server_repositories_are_preserved(self):
+        for reference in [
+            f"europe-west1-docker.pkg.dev/other-project/craftedsignal/temporal-server@{DIGEST}",
+            f"europe-west1-docker.pkg.dev/craftedsignal-shared/other-repo/temporal-server:latest",
+            f"other.example/temporal-server@{DIGEST}",
+        ]:
+            with self.subTest(reference=reference):
+                manifest = f"  image: {reference}\n"
+                result = self.render(manifest)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, manifest)
 
     def test_missing_or_malformed_temporal_digest_stops_rendering(self):
         for reference in [

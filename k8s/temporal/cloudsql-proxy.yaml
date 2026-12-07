@@ -3,6 +3,8 @@
 # Temporal connects to cloudsql-proxy.temporal-system:5432. The proxy mints
 # IAM database auth tokens via Workload Identity, then opens the private Cloud
 # SQL connection to the Postgres instance.
+# Render with scripts/temporal-image-post-renderer.py before applying: Binary
+# Authorization approvals use digest-only references, without a version tag.
 ---
 apiVersion: v1
 kind: ServiceAccount

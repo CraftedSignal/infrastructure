@@ -23,11 +23,15 @@ override_resource {
   target = kubernetes_network_policy_v1.temporal_allow_internal
   values = { id = "temporal-system/allow-temporal-internal" }
 }
+override_resource {
+  target = kubernetes_network_policy_v1.temporal_allow_rpc
+  values = { id = "temporal-system/allow-temporal-rpc" }
+}
 
 run "temporal_egress_resolves_ports_without_global_name_collisions" {
   command = plan
   plan_options {
-    target = [kubernetes_network_policy_v1.temporal_allow_internal]
+    target = [kubernetes_network_policy_v1.temporal_allow_internal, kubernetes_network_policy_v1.temporal_allow_rpc]
   }
 
   assert {
@@ -59,9 +63,61 @@ run "temporal_egress_resolves_ports_without_global_name_collisions" {
   assert {
     condition = (
       toset(kubernetes_network_policy_v1.temporal_allow_internal.spec[0].policy_types) == toset(["Ingress", "Egress"]) &&
-      toset([for port in kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress[0].ports : port.port]) == toset(["rpc", "membership"]) &&
-      kubernetes_network_policy_v1.temporal_allow_internal.spec[0].pod_selector[0].match_labels["app.kubernetes.io/instance"] == "temporal"
+      length(kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress) == 1 &&
+      length(kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress[0].ports) == 1 &&
+      kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress[0].ports[0].port == "membership" &&
+      kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress[0].ports[0].protocol == "TCP"
     )
-    error_message = "The internal ingress and release scope must remain unchanged."
+    error_message = "All Temporal servers retain membership ingress; workers must not be selected for an absent RPC named port."
+  }
+
+  assert {
+    condition = (
+      toset(kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].policy_types) == toset(["Ingress"]) &&
+      length(kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].egress) == 0 &&
+      length(kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].ingress) == 1 &&
+      length(kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].ingress[0].ports) == 1 &&
+      kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].ingress[0].ports[0].port == "rpc" &&
+      kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].ingress[0].ports[0].protocol == "TCP"
+    )
+    error_message = "The separate RPC policy grants only named TCP RPC ingress and cannot affect egress."
+  }
+
+  assert {
+    condition = alltrue([
+      for selector, components in {
+        internal_destination = toset(["frontend", "history", "matching", "worker"])
+        internal_source      = toset(["frontend", "history", "matching", "worker"])
+        rpc_destination      = toset(["frontend", "history", "matching"])
+        rpc_source           = toset(["frontend", "history", "matching", "worker"])
+        } : alltrue([
+          for value in [
+            selector == "internal_destination" ? kubernetes_network_policy_v1.temporal_allow_internal.spec[0].pod_selector[0] :
+            selector == "internal_source" ? kubernetes_network_policy_v1.temporal_allow_internal.spec[0].ingress[0].from[0].pod_selector[0] :
+            selector == "rpc_destination" ? kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].pod_selector[0] :
+            kubernetes_network_policy_v1.temporal_allow_rpc.spec[0].ingress[0].from[0].pod_selector[0]
+            ] : (
+            length(value.match_labels) == 2 &&
+            value.match_labels["app.kubernetes.io/name"] == "temporal" &&
+            value.match_labels["app.kubernetes.io/instance"] == "temporal" &&
+            length(value.match_expressions) == 1 &&
+            value.match_expressions[0].key == "app.kubernetes.io/component" &&
+            value.match_expressions[0].operator == "In" &&
+            toset(value.match_expressions[0].values) == components
+          )
+      ])
+    ])
+    error_message = "Membership stays on all four servers, RPC selects only RPC-serving destinations, and both retain the same four source peers and exact release labels."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in [kubernetes_network_policy_v1.temporal_allow_internal, kubernetes_network_policy_v1.temporal_allow_rpc] : (
+        length(policy.spec[0].ingress[0].from) == 1 &&
+        length(policy.spec[0].ingress[0].from[0].namespace_selector) == 0 &&
+        length(policy.spec[0].ingress[0].from[0].ip_block) == 0
+      )
+    ])
+    error_message = "Internal ingress must stay in the Temporal namespace, without additional peer alternatives."
   }
 }

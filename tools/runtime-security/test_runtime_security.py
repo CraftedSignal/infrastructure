@@ -3,6 +3,7 @@ import datetime as dt
 import io
 import json
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -170,14 +171,93 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(security.pin_issues(records, pins)[0]["code"], "git_pin_drift")
         self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
 
-    def test_repository_configuration_loads_all_five_canonical_pins(self):
+    def test_repository_configuration_loads_all_six_canonical_pins(self):
         root = Path(__file__).resolve().parents[2]
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         pins = security.load_pins(root, config)
-        self.assertEqual(len(pins), 5)
+        self.assertEqual(len(pins), 6)
         platform = json.loads((root / "k8s/charts/craftedsignal/release-prod.json").read_text())
         repository = platform["image"].split("@", 1)[0]
         self.assertEqual(pins[repository], {"image": platform["image"], "required": True})
+
+    def test_temporal_pin_reads_the_approved_server_image_and_checks_all_roles(self):
+        root = Path(__file__).resolve().parents[2]
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        entries = [pin for pin in config["pins"] if pin["source"] == "k8s/temporal/values-base.yaml"]
+        self.assertEqual(len(entries), 1)
+        pin = entries[0]
+        repository = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
+        digest = "sha256:e95aab7fb120fe2d732956e23e023951759d8f5d399c2aaa1e668b28f4d17520"
+        tag = "1.32.2-craftedsignal.3@" + digest
+        self.assertEqual(pin, {"repository": repository, "source": "k8s/temporal/values-base.yaml",
+                               "digest_marker": "tag: 1.32.2-craftedsignal.3@sha256:", "required": True})
+
+        # Independently inspect the real server.image block, rather than a
+        # digest elsewhere in this values file (such as the admin-tools pin).
+        lines = (root / pin["source"]).read_text().splitlines()
+        start = lines.index("server:") + 1
+        end = next((i for i in range(start, len(lines)) if re.match(r"^[^ #]", lines[i])), len(lines))
+        start = lines.index("  image:", start, end) + 1
+        image = {}
+        for line in lines[start:end]:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line.startswith("    "):
+                break
+            match = re.fullmatch(r"    (repository|tag): ([^\s]+)", line)
+            if match:
+                self.assertNotIn(match[1], image)
+                image[match[1]] = match[2]
+        self.assertEqual(image, {"repository": repository, "tag": tag})
+        pins = security.load_pins(root, {"pins": [pin]})
+        expected = repository + "@" + digest
+        self.assertEqual(pins, {repository: {"image": expected, "required": True}})
+
+        pods = []
+        roles = ("frontend", "history", "matching", "worker")
+        for role in roles:
+            item = pod()
+            item["metadata"].update(namespace="temporal-system", name="temporal-" + role)
+            item["spec"]["containers"][0].update(name=role, image=repository + ":" + tag)
+            item["status"]["containerStatuses"][0].update(name=role, imageID="docker-pullable://" + expected)
+            pods.append(item)
+        records = security.gke_records(pods, [node()])
+        self.assertEqual(security.pin_issues(records, pins), [])
+        images = security.deduplicate(records)
+        self.assertEqual(len(images), 1)
+        self.assertEqual({use["container"] for use in images[0]["uses"]}, set(roles))
+        self.assertEqual(security.select_scan_images(images, config), (images, []), "our Temporal image must still be scanned")
+        for index, role in enumerate(roles):
+            with self.subTest(role=role):
+                drift = list(records)
+                actual = repository + "@" + OTHER
+                drift[index] = dict(drift[index], image=actual)
+                self.assertEqual(security.pin_issues(drift, pins), [{"code": "git_pin_drift",
+                    "resource": "gke/temporal-system/temporal-" + role, "expected": expected, "actual": actual}])
+        self.assertEqual(security.pin_issues([], pins), [{"code": "required_artifact_missing", "expected": expected}])
+        unknown = repository + "-unreviewed@" + digest
+        self.assertEqual(security.pin_issues([dict(records[0], image=unknown)], pins), [
+            {"code": "first_party_git_pin_missing", "resource": records[0]["resource"], "actual": unknown},
+            {"code": "required_artifact_missing", "expected": expected}])
+
+    def test_temporal_rejects_missing_malformed_wrong_release_and_ambiguous_source_pins(self):
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        entries = [pin for pin in config["pins"] if pin["source"] == "k8s/temporal/values-base.yaml"]
+        self.assertEqual(len(entries), 1)
+        pin = entries[0]
+        marker = pin["digest_marker"]
+        contents = ["", "tag: 1.32.2-craftedsignal.3\n", marker + "abc\n",
+                    "tag: 1.32.2-craftedsignal.2@" + DIGEST + "\n",
+                    marker + "a" * 64 + "\n" + marker + "b" * 64 + "\n"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / pin["source"]
+            source.parent.mkdir(parents=True)
+            for content in contents:
+                with self.subTest(content=content):
+                    source.write_text(content)
+                    with self.assertRaisesRegex(security.Incomplete, "missing_or_ambiguous_git_pin"):
+                        security.load_pins(root, {"pins": [pin]})
 
     def test_threat_bot_has_one_canonical_required_pin(self):
         config = json.loads((Path(__file__).parent / "config.json").read_text())

@@ -1,0 +1,16 @@
+--- a/internal/internal_workers_test.go
++++ b/internal/internal_workers_test.go
+@@ -323,9 +323,10 @@
+ 				MaximumNumberOfPollers: 5,
+ 			},
+ 		),
+-		Logger:            ilog.NewDefaultLogger(),
+-		Tuner:             tuner,
+-		WorkerStopTimeout: time.Second,
++		Logger:                    ilog.NewDefaultLogger(),
++		Tuner:                     tuner,
++		WorkerStopTimeout:         time.Second,
++		WorkerActivitiesPerSecond: defaultWorkerActivitiesPerSecond,
+ 	}
+ 	overrides := &workerOverrides{activityTaskHandler: newSampleActivityTaskHandler()}
+ 	a := &greeterActivity{}
