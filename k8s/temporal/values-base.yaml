@@ -316,7 +316,7 @@ web:
 
   image:
     repository: temporalio/ui
-    tag: 2.58.1
+    tag: 2.59.0
     pullPolicy: IfNotPresent
 
   service:
