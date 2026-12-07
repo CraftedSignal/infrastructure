@@ -532,10 +532,12 @@ class RepositorySecurityTest(unittest.TestCase):
                 self.assertFalse(check['ok'])
                 self.assertIn('unavailable', check)
 
-    def test_policy_requires_independent_pr_review_without_bypass_and_binds_check_identity(self):
+    def test_policy_requires_independent_pr_review_with_owner_only_bypass_and_binds_check_identity(self):
         policy = self.load().load_policy()
         ruleset = policy['public_ruleset']
-        self.assertEqual([], ruleset['bypass_actors'])
+        # The organization owner role is the only exemption; GitHub reports its actor_id as null.
+        self.assertEqual([{'actor_id': None, 'actor_type': 'OrganizationAdmin', 'bypass_mode': 'always'}],
+                         ruleset['bypass_actors'])
         rules = {rule['type']: rule.get('parameters', {}) for rule in ruleset['rules']}
         self.assertIn('deletion', rules)
         self.assertIn('non_fast_forward', rules)
@@ -546,6 +548,32 @@ class RepositorySecurityTest(unittest.TestCase):
             'repository-checks', 'secret-scan', 'Manifest and workflow validation',
             'Terraform validation (prod)', 'Terraform validation (shared)']],
                          rules['required_status_checks']['required_status_checks'])
+
+    def test_public_audit_accepts_only_the_organization_owner_review_bypass(self):
+        module = self.load()
+        policy = module.load_policy()
+        owner = {'actor_id': None, 'actor_type': 'OrganizationAdmin', 'bypass_mode': 'always'}
+        team = {'actor_id': 42, 'actor_type': 'Team', 'bypass_mode': 'always'}
+
+        def ruleset_ok(bypass_actors):
+            live = dict(policy['public_ruleset'], id=7, source_type='Repository', source=module.REPOSITORY,
+                        bypass_actors=bypass_actors, current_user_can_bypass='always')
+
+            def api(endpoint, method='GET', data=None):
+                self.assertEqual('GET', method)
+                if endpoint == '':
+                    return {'private': False}
+                if endpoint == '/rulesets?per_page=100':
+                    return [{'id': 7, 'name': live['name'], 'source_type': 'Repository', 'source': module.REPOSITORY}]
+                return live if endpoint == '/rulesets/7' else {}
+
+            report = module.audit(api, policy, public=True)
+            return next(check for check in report['checks'] if check['control'] == 'public-main-ruleset')['ok']
+
+        self.assertTrue(ruleset_ok([owner]))
+        for drift in ([], [owner, team], [team], [dict(owner, bypass_mode='exempt')]):
+            with self.subTest(bypass_actors=drift):
+                self.assertFalse(ruleset_ok(drift))
 
     def test_audit_comparison_detects_fork_token_drift_and_unexpected_action_allowlist(self):
         module = self.load()
