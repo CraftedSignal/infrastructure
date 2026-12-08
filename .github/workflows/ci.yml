@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  # Never interrupt an in-flight main release; obsolete PR checks may cancel.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   regression-tests:
@@ -148,3 +149,31 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate -no-color
           terraform test -no-color
+
+  release:
+    name: Publish infrastructure snapshot
+    needs: [regression-tests, terraform, terraform-security-modules]
+    if: >-
+      github.repository == 'CraftedSignal/infrastructure' &&
+      github.repository_id == '1477651392' &&
+      github.repository_owner_id == '217312886' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      checks: read
+    concurrency:
+      group: infrastructure-release
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the validated source and complete version history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish after all required source checks pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release-infrastructure.py
