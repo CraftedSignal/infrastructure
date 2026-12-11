@@ -14,6 +14,7 @@ run "bootstrap_only_prepares_registry_and_both_dns_certificates" {
     condition = (
       length(google_cloud_run_v2_service.site) == 0 &&
       length(google_compute_backend_service.site) == 0 &&
+      google_certificate_manager_certificate_map_entry.default.matcher == "PRIMARY" &&
       toset(keys(google_certificate_manager_certificate.hosts)) == toset(["feed", "notify"]) &&
       alltrue([for auth in google_certificate_manager_dns_authorization.hosts : auth.type == "PER_PROJECT_RECORD"])
     )
