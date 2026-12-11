@@ -78,6 +78,16 @@ resource "google_certificate_manager_certificate_map_entry" "hosts" {
   certificates = [each.value.id]
 }
 
+# Preserve the notifier's existing default TLS identity for clients without
+# SNI as well as clients matching its explicit hostname entry.
+resource "google_certificate_manager_certificate_map_entry" "default" {
+  project      = var.project_id
+  name         = "notifier-default"
+  map          = google_certificate_manager_certificate_map.feed.name
+  matcher      = "PRIMARY"
+  certificates = [google_certificate_manager_certificate.hosts["notify"].id]
+}
+
 resource "google_cloud_run_v2_service" "site" {
   count                = var.image != "" ? 1 : 0
   project              = var.project_id
