@@ -268,6 +268,20 @@ resource "google_compute_url_map" "notifier" {
   project         = var.project_id
   name            = "feed-notifier-${var.environment}"
   default_service = google_compute_backend_service.notifier[0].id
+  dynamic "host_rule" {
+    for_each = var.site_backend_service_id != "" ? [1] : []
+    content {
+      hosts        = ["feed.craftedsignal.io"]
+      path_matcher = "feed-site"
+    }
+  }
+  dynamic "path_matcher" {
+    for_each = var.site_backend_service_id != "" ? [1] : []
+    content {
+      name            = "feed-site"
+      default_service = var.site_backend_service_id
+    }
+  }
 }
 
 # --- Managed SSL cert --------------------------------------------------
@@ -290,6 +304,7 @@ resource "google_compute_target_https_proxy" "notifier" {
   name             = "feed-notifier-${var.environment}"
   url_map          = google_compute_url_map.notifier[0].id
   ssl_certificates = [google_compute_managed_ssl_certificate.notifier[0].id]
+  certificate_map  = var.certificate_map != "" ? var.certificate_map : null
   ssl_policy       = var.ssl_policy_id != "" ? var.ssl_policy_id : null
 }
 

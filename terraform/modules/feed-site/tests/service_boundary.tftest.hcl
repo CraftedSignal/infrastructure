@@ -1,0 +1,48 @@
+mock_provider "google" { override_during = plan }
+
+variables {
+  project_id                      = "craftedsignal-test"
+  region                          = "europe-west1"
+  runtime_service_account_email   = "threat-feed-site@craftedsignal-test.iam.gserviceaccount.com"
+  publisher_service_account_email = "threat-feed-site-publisher@craftedsignal-test.iam.gserviceaccount.com"
+  security_policy_id              = "projects/craftedsignal-test/global/securityPolicies/waf"
+}
+
+run "bootstrap_only_prepares_registry_and_both_dns_certificates" {
+  command = plan
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.site) == 0 &&
+      length(google_compute_backend_service.site) == 0 &&
+      toset(keys(google_certificate_manager_certificate.hosts)) == toset(["feed", "notify"]) &&
+      alltrue([for auth in google_certificate_manager_dns_authorization.hosts : auth.type == "PER_PROJECT_RECORD"])
+    )
+    error_message = "Bootstrap cannot expose an unreviewed image or lose notify TLS while preparing feed TLS."
+  }
+}
+
+run "reviewed_image_is_behind_waf_and_scoped_release_identity" {
+  command = plan
+  variables { image = "europe-west1-docker.pkg.dev/craftedsignal-test/feed-site/feed-site@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.site[0].ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      google_cloud_run_v2_service.site[0].template[0].scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.site[0].template[0].scaling[0].max_instance_count == 5 &&
+      google_cloud_run_v2_service.site[0].template[0].containers[0].ports[0].container_port == 8080 &&
+      google_compute_backend_service.site[0].security_policy == "projects/craftedsignal-test/global/securityPolicies/waf" &&
+      google_compute_backend_service.site[0].enable_cdn &&
+      google_compute_backend_service.site[0].cdn_policy[0].cache_mode == "USE_ORIGIN_HEADERS"
+    )
+    error_message = "The public site must use the WAF/LB, bounded scaling and origin cache policy."
+  }
+  assert {
+    condition = (
+      toset(google_project_iam_custom_role.site_release.permissions) == toset(["run.services.get", "run.services.update"]) &&
+      google_artifact_registry_repository_iam_member.publisher.role == "roles/artifactregistry.writer" &&
+      google_service_account_iam_member.publisher_act_as.service_account_id == "projects/craftedsignal-test/serviceAccounts/threat-feed-site@craftedsignal-test.iam.gserviceaccount.com" &&
+      google_service_account_iam_member.publisher_act_as.member == "serviceAccount:threat-feed-site-publisher@craftedsignal-test.iam.gserviceaccount.com"
+    )
+    error_message = "The publisher can update only its service and impersonate only its runtime identity."
+  }
+}
