@@ -84,6 +84,8 @@ run "production_perimeter_is_enforced_by_default" {
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
       "github-wif-downloads", "downloads-release",
       "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
+      "github-wif-threat-feed-site", "threat-feed-site-publisher", "threat-feed-site-runtime",
+      "github-wif-threat-feed-release", "threat-feed-release-reader",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
   }
