@@ -81,12 +81,6 @@ locals {
         "artifactregistry.googleapis.com" = ["artifactregistry.googleapis.com/DockerRead", "artifactregistry.googleapis.com/DockerWrite"]
       }
     }
-    "threat-feed-site-runtime" = {
-      identities = ["serviceAccount:threat-feed-site@craftedsignal-prod.iam.gserviceaccount.com"]
-      resources  = [local.vpcsc_prod]
-      source     = "*" # Cloud Run managed GCS mount.
-      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
-    }
     "github-wif-threat-feed-release" = {
       identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main"]
       resources  = [local.vpcsc_prod]

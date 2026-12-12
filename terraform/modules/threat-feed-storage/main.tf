@@ -23,8 +23,9 @@ locals {
   site_condition   = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/site-snapshots/')"
 }
 
-# Only already-encrypted feed segments belong here. Git records their immutable
-# SHA-256 reference; release CI publishes their actual bytes to public releases.
+# Private immutable objects include encrypted bundle segments, already-public
+# plaintext STIX and site snapshots. Git records SHA-256 references; release CI
+# packages the referenced feed bytes for public consumers. No keys belong here.
 resource "google_storage_bucket" "bundles" {
   project                     = var.project_id
   name                        = "${var.project_id}-threat-feed-bundles"
@@ -87,16 +88,6 @@ resource "google_service_account" "site_runtime" {
   project      = var.project_id
   account_id   = "threat-feed-site"
   display_name = "Threat feed static site runtime"
-}
-
-resource "google_storage_bucket_iam_member" "site_runtime" {
-  bucket = google_storage_bucket.bundles.name
-  role   = "roles/storage.objectViewer"
-  member = "serviceAccount:${google_service_account.site_runtime.email}"
-  condition {
-    title      = "Read-only immutable site snapshots"
-    expression = local.site_condition
-  }
 }
 
 resource "google_iam_workload_identity_pool" "github" {

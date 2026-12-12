@@ -84,7 +84,7 @@ run "production_perimeter_is_enforced_by_default" {
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
       "github-wif-downloads", "downloads-release",
       "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
-      "github-wif-threat-feed-site", "threat-feed-site-publisher", "threat-feed-site-runtime",
+      "github-wif-threat-feed-site", "threat-feed-site-publisher",
       "github-wif-threat-feed-release", "threat-feed-release-reader",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
@@ -279,5 +279,14 @@ run "repository_cutover_keeps_only_exact_wif_subjects" {
       if policy.title == "github-wif-runtime-security"
     ])
     error_message = "Scanner ingress must use only the old legacy and two exact immutable subjects, including rollback."
+  }
+}
+
+run "static_site_runtime_has_no_storage_ingress" {
+  command = plan
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+  assert {
+    condition     = !contains(keys(local.vpcsc_ingress_rules), "threat-feed-site-runtime")
+    error_message = "The static image serves bundled files and must not retain an unused GCS ingress path."
   }
 }

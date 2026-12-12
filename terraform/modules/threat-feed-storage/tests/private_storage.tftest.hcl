@@ -12,7 +12,7 @@ variables {
   github_repository_id            = "1234567890"
 }
 
-run "immutable_ciphertext_is_private_and_prefix_scoped" {
+run "immutable_feed_objects_are_private_and_prefix_scoped" {
   command = plan
   assert {
     condition = (
@@ -22,7 +22,7 @@ run "immutable_ciphertext_is_private_and_prefix_scoped" {
       google_storage_bucket.bundles.versioning[0].enabled &&
       length(google_storage_bucket.bundles.lifecycle_rule) == 0
     )
-    error_message = "Durable encrypted bundles must stay private and cannot expire or be force-deleted."
+    error_message = "Durable feed objects must stay private and cannot expire or be force-deleted."
   }
   assert {
     condition = (
@@ -31,7 +31,7 @@ run "immutable_ciphertext_is_private_and_prefix_scoped" {
       google_storage_bucket_iam_member.reader.role == "roles/storage.objectViewer" &&
       strcontains(google_storage_bucket_iam_member.reader.condition[0].expression, "/objects/objects/sha256/")
     )
-    error_message = "Only the runtime publisher may create objects; both identities are limited to immutable encrypted objects."
+    error_message = "Only the runtime publisher may create objects; both identities are limited to immutable feed objects."
   }
 }
 
@@ -73,10 +73,8 @@ run "site_publisher_reads_segments_but_only_creates_snapshots" {
       google_storage_bucket_iam_member.site_publisher["roles/storage.objectCreator"].condition[0].expression == local.site_condition &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/objects/sha256/") &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/site-snapshots/") &&
-      google_storage_bucket_iam_member.site_runtime.role == "roles/storage.objectViewer" &&
-      google_storage_bucket_iam_member.site_runtime.condition[0].expression == local.site_condition &&
       endswith(google_service_account_iam_member.site_publish[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main")
     )
-    error_message = "Site build may read encrypted segments, but segment creation stays exclusively with the runtime publisher and site runtime stays read-only."
+    error_message = "Site build may read immutable feed objects, but object creation stays exclusively with the runtime publisher and snapshot creation stays with the build identity."
   }
 }
