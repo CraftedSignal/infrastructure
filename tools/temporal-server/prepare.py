@@ -41,7 +41,7 @@ def main():
     patch_dir = Path(__file__).resolve().parent / "patches"
     provenance = {
         "build": {
-            "toolchain": "go1.26.11", "goos": "linux", "goarch": "amd64", "cgo_enabled": 0,
+            "toolchain": "go1.26.12", "goos": "linux", "goarch": "amd64", "cgo_enabled": 0,
             "version": "1.32.2+craftedsignal.4",
             "flags": ["-mod=readonly", "-trimpath", "-buildvcs=true", "-ldflags=-s -w"],
         }
@@ -65,6 +65,15 @@ def main():
     compression_patch = patch_dir / "compress-security.patch"
     run("git", "apply", "--check", str(compression_patch), cwd=destination / "server")
     run("git", "apply", str(compression_patch), cwd=destination / "server")
+    otel_patch = patch_dir / "otel-security.patch"
+    run("git", "apply", "--check", str(otel_patch), cwd=destination / "server")
+    run("git", "apply", str(otel_patch), cwd=destination / "server")
+    go_patch = patch_dir / "go-security.patch"
+    run("git", "apply", "--check", str(go_patch), cwd=destination / "server")
+    run("git", "apply", str(go_patch), cwd=destination / "server")
+    exporter_patch = patch_dir / "exporter-security.patch"
+    run("git", "apply", "--check", str(exporter_patch), cwd=destination / "server")
+    run("git", "apply", str(exporter_patch), cwd=destination / "server")
     lifecycle_patch = patch_dir / "lifecycle-output.patch"
     run("git", "apply", "--check", str(lifecycle_patch), cwd=destination / "server")
     run("git", "apply", str(lifecycle_patch), cwd=destination / "server")
@@ -74,12 +83,12 @@ def main():
     run("git", "apply", str(version_patch), cwd=destination / "server")
     provenance["server"]["version_patch_sha256"] = hashlib.sha256(version_patch.read_bytes()).hexdigest()
     run("go", "mod", "edit", "-replace=go.temporal.io/sdk=../sdk", cwd=destination / "server",
-        env={**os.environ, "GOTOOLCHAIN": "go1.26.11"})
+        env={**os.environ, "GOTOOLCHAIN": "go1.26.12"})
     dependencies = json.loads((patch_dir.parent / "dependencies-security.lock.json").read_text())
     for module, expected in dependencies.items():
         actual = json.loads(subprocess.check_output(
             ["go", "mod", "download", "-json", module], cwd=destination / "server",
-            env={**os.environ, "GOTOOLCHAIN": "go1.26.11"}, text=True,
+            env={**os.environ, "GOTOOLCHAIN": "go1.26.12"}, text=True,
         ))
         if {key: actual[key] for key in expected} != expected:
             raise RuntimeError(f"Security dependency lock mismatch: {module}")
@@ -87,6 +96,14 @@ def main():
     provenance["security"] = {
         "dependency_patch_sha256": hashlib.sha256(dependency_patch.read_bytes()).hexdigest(),
         "compression_patch_sha256": hashlib.sha256(compression_patch.read_bytes()).hexdigest(),
+        "otel_patch_sha256": hashlib.sha256(otel_patch.read_bytes()).hexdigest(),
+        "go_patch_sha256": hashlib.sha256(go_patch.read_bytes()).hexdigest(),
+        "exporter_patch_sha256": hashlib.sha256(exporter_patch.read_bytes()).hexdigest(),
+        "otel_compatibility_upstream": {
+            "commit": "7a50abf6dd4f1c95d289d2113ca61a0ee330b26a",
+            "url": "https://github.com/temporalio/temporal/commit/7a50abf6dd4f1c95d289d2113ca61a0ee330b26a.patch",
+            "patch_sha256": "f815fae83078a9d2a8ba2d97be356ca2b9d2d72f818f70e16aed971a5bcfbf0c",
+        },
         "dependencies": dependencies,
         "apk_lock_sha256": hashlib.sha256(apk_lock.read_bytes()).hexdigest(),
         "alpine": json.loads(apk_lock.read_text()),

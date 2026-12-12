@@ -28,8 +28,19 @@ are layered onto that immutable base.
   failing exit codes and stderr diagnostics.
 
 Release `craftedsignal.4` additionally pins `github.com/klauspost/compress` 1.20.2
-to fix CVE-2026-116591. It retains the same Temporal and SDK commits, schema,
-Go 1.26.11 toolchain, runtime corrections and operating-system layer.
+to fix CVE-2026-116591 and the OpenTelemetry core, metrics, tracing and logs API
+modules to 1.47.0 to fix CVE-2026-128085. The minimal wide-event attribute API
+migration is backported from Temporal's official
+[`7a50abf6` update](https://github.com/temporalio/temporal/commit/7a50abf6dd4f1c95d289d2113ca61a0ee330b26a).
+It preserves emitted field names and types, including compact JSON strings.
+It also uses the supported Go 1.26.12 security patch and `golang.org/x/net`
+0.64.0 with its required module upgrades. These address the current Go HTTP,
+IDNA and multipart advisories. The upstream commit and patch hash, local
+compatibility patch hashes and selected module versions/checksums are recorded
+in the prepared provenance. It retains the same Temporal and SDK commits,
+database schema, runtime corrections and operating-system layer.
+The two OTLP trace exporter modules use their minimum fixed 1.45.0 release for
+CVE-2026-81870, with the three required OTLP/protobuf API module updates.
 
 Release `craftedsignal.2` also uses Go 1.26.11 and pins `golang.org/x/net` 0.62.0.
 Its required `x/crypto`, `x/sync`, `x/sys`, `x/term` and `x/text` upgrades are
@@ -62,7 +73,7 @@ Upstream references:
 
 Run from the infrastructure repository root. `prepare.py` requires an empty
 destination and never changes the infrastructure checkout. Git, Python 3 and Go
-are needed. Go automatically obtains the pinned 1.26.11 toolchain if necessary.
+are needed. Go automatically obtains the pinned 1.26.12 toolchain if necessary.
 `build-os-layer.py` additionally requires Podman with Linux amd64 execution
 support, including emulation on an ARM64 host.
 
@@ -77,16 +88,16 @@ The persistence suites create and remove test databases. Then run:
 ```sh
 POSTGRES_PORT=55439 bash tools/temporal-server/verify.sh /tmp/temporal-patched-build
 cd /tmp/temporal-patched-build/sdk
-GOTOOLCHAIN=go1.26.11 go test ./...
+GOTOOLCHAIN=go1.26.12 go test ./...
 cd /tmp/temporal-patched-build/server
-GOTOOLCHAIN=go1.26.11 GOMAXPROCS=4 make unit-test
-GOTOOLCHAIN=go1.26.11 make lint-code GOLANGCI_LINT_FIX=false GOLANGCI_LINT_BASE_REV=HEAD
+GOTOOLCHAIN=go1.26.12 GOMAXPROCS=4 make unit-test
+GOTOOLCHAIN=go1.26.12 make lint-code GOLANGCI_LINT_FIX=false GOLANGCI_LINT_BASE_REV=HEAD
 ```
 
 Use the pinned toolchain for checks as well as builds. An initial local Go 1.27
 run failed SDK compressed-output/failure-encoding comparisons and a server
 metric exemplar comparison; the original patchset passed the complete Go
-1.26.10 suites. Verify the current release with the pinned 1.26.11 toolchain and the
+1.26.10 suites. Verify the current release with the pinned 1.26.12 toolchain and the
 updated dependency graph, including the SDK tests from the server module.
 
 Run the SDK compatibility suite from the infrastructure repository root:

@@ -187,7 +187,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         pin = entries[0]
         repository = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
-        digest = "sha256:f92eb61795c13c108ad77683e7364adcb9ea6d7354e58c23b7c41b2f6781736e"
+        digest = "sha256:f1d8bd1d21047e951cff5042a21e57fd115d9b9f0b853f8aef550eae404c9a7c"
         tag = "1.32.2-craftedsignal.4@" + digest
         self.assertEqual(pin, {"repository": repository, "source": "k8s/temporal/values-base.yaml",
                                "digest_marker": "tag: 1.32.2-craftedsignal.4@sha256:", "required": True})

@@ -24,7 +24,7 @@ server:
     # compare schema requirements first; auto-management stays disabled.
     # Source-level warning fixes retain the upstream schema and require the
     # established first-party Binary Authorization attestation.
-    tag: 1.32.2-craftedsignal.4@sha256:f92eb61795c13c108ad77683e7364adcb9ea6d7354e58c23b7c41b2f6781736e
+    tag: 1.32.2-craftedsignal.4@sha256:f1d8bd1d21047e951cff5042a21e57fd115d9b9f0b853f8aef550eae404c9a7c
     pullPolicy: IfNotPresent
 
   # Explicitly run without an authorizer: the frontend is fenced by the

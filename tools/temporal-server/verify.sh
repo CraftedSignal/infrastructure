@@ -11,7 +11,7 @@ if [[ ${POSTGRES_SEEDS:-127.0.0.1} != 127.0.0.1 || $POSTGRES_PORT == 5432 ]]; th
   exit 2
 fi
 export POSTGRES_SEEDS=127.0.0.1
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 source_dir=$(cd "$1" && pwd)
 cd "$source_dir/sdk"
 go test ./internal -run '^(TestHeartBeat_AfterCloseDoesNotSend|TestActivityCompletionDoesNotCancelInflightHeartbeat)$' -count=1
