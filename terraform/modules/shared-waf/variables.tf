@@ -112,3 +112,9 @@ variable "enable_downloads" {
   type        = bool
   default     = false
 }
+
+variable "static_site_domain" {
+  description = "Optional static site host; only GET and HEAD are exposed at the edge."
+  type        = string
+  default     = ""
+}

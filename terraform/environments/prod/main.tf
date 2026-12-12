@@ -127,16 +127,17 @@ module "networking" {
 module "security" {
   source = "../../modules/security"
 
-  project_id                     = var.project_id
-  project_number                 = data.google_project.current.number
-  region                         = var.region
-  environment                    = local.environment
-  workload_identity_pool_name    = var.workload_identity_pool_name
-  public_identity_prepared       = var.public_identity_prepared
-  github_repo                    = var.github_repo
-  enable_downloads               = var.enable_downloads
-  enable_access_approval         = true
-  access_approval_approver_email = var.human_operator_email
+  project_id                       = var.project_id
+  project_number                   = data.google_project.current.number
+  region                           = var.region
+  environment                      = local.environment
+  workload_identity_pool_name      = var.workload_identity_pool_name
+  public_identity_prepared         = var.public_identity_prepared
+  github_repo                      = var.github_repo
+  enable_downloads                 = var.enable_downloads
+  terraform_feed_resources_enabled = true
+  enable_access_approval           = true
+  access_approval_approver_email   = var.human_operator_email
   # The separate organization billing-domain exception does not grant that
   # domain access to production IAM. Preserve production's narrower boundary.
   allowed_policy_member_domains         = var.allowed_policy_member_domains
@@ -304,14 +305,15 @@ module "platform" {
 module "shared_waf" {
   source = "../../modules/shared-waf"
 
-  project_id       = var.project_id
-  environment      = local.environment
-  app_domain       = var.app_domain
-  feed_domain      = var.feed_notifier_domain
-  feed_site_origin = var.feed_notifier_site_origin
-  reporting_domain = "reporting.craftedsignal.io"
-  downloads_domain = var.downloads_domain
-  enable_downloads = var.enable_downloads
+  project_id         = var.project_id
+  environment        = local.environment
+  app_domain         = var.app_domain
+  feed_domain        = var.feed_notifier_domain
+  feed_site_origin   = var.feed_notifier_site_origin
+  static_site_domain = "feed.craftedsignal.io"
+  reporting_domain   = "reporting.craftedsignal.io"
+  downloads_domain   = var.downloads_domain
+  enable_downloads   = var.enable_downloads
 
   app_recaptcha_score_threshold     = 0.3
   feed_recaptcha_score_threshold    = 0.5
@@ -416,6 +418,9 @@ module "monitoring" {
 # Deploy workflow POSTs new-brief events to /dispatch.
 module "feed_notifier" {
   source = "../../modules/feed-notifier"
+
+  site_backend_service_id = module.feed_site.backend_service_id
+  certificate_map         = var.feed_site_activate_tls ? module.feed_site.certificate_map : ""
 
   project_id  = var.project_id
   region      = var.region

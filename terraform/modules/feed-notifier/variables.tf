@@ -5,6 +5,18 @@ variable "project_id" {
   type        = string
 }
 
+variable "site_backend_service_id" {
+  description = "Optional static site backend on the existing notifier load balancer."
+  type        = string
+  default     = ""
+}
+
+variable "certificate_map" {
+  description = "Optional fully qualified Certificate Manager map. Attach only after feed and notify certificates are ACTIVE."
+  type        = string
+  default     = ""
+}
+
 variable "region" {
   description = "GCP region for Cloud Run + Firestore."
   type        = string
