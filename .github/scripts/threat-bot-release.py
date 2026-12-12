@@ -5,6 +5,8 @@ Standard library only. Never imports candidate code, extracts image archives,
 contacts a registry, or executes the application in a privileged job.
 """
 import argparse
+import base64
+import binascii
 import difflib
 from datetime import datetime
 import hashlib
@@ -17,6 +19,9 @@ import subprocess
 import tarfile
 
 REPOSITORY = "CraftedSignal/threat-bot"
+INFRASTRUCTURE_REPOSITORY = "CraftedSignal/infrastructure"
+CONFIGURATION_PATH = "k8s/threat-bot/configmap.yaml"
+MAX_CONFIGURATION_BYTES = 65536
 IMAGE = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
 GHCR_IMAGE = "ghcr.io/craftedsignal/threat-bot"
 VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
@@ -54,6 +59,53 @@ def digest(path):
 
 def json_bytes(data):
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+
+
+def stage_configuration(args, run=subprocess.check_output):
+    """Fetch one inert file only; candidate source is never checked out or run."""
+    revision = args.configuration_revision or args.infrastructure_sha
+    require(SHA.fullmatch(revision), "configuration revision must be a full lowercase commit SHA")
+    require(not args.output.exists() and not args.output.is_symlink(), "configuration output already exists")
+    if args.configuration_revision:
+        # A GitHub commit lookup can resolve objects from a fork network. Require
+        # this exact revision to be a branch head in the canonical repository.
+        heads = run(["git", "ls-remote", "--heads", "--refs", "https://github.com/" + INFRASTRUCTURE_REPOSITORY + ".git"],
+                    timeout=30, stderr=subprocess.PIPE)
+        branch_heads = [line.split() for line in heads.splitlines()]
+        require(len(heads) <= 1 << 20 and any(len(fields) == 2 and fields[0] == revision.encode() and
+                fields[1].startswith(b"refs/heads/") for fields in branch_heads),
+                "configuration revision is not a canonical repository branch head")
+        response = run(["gh", "api", "--hostname", "github.com", "--method", "GET",
+                        "repos/" + INFRASTRUCTURE_REPOSITORY + "/contents/" + CONFIGURATION_PATH,
+                        "-f", "ref=" + revision], timeout=30, stderr=subprocess.PIPE)
+        require(len(response) <= MAX_CONFIGURATION_BYTES * 2 + 16384, "configuration API response is too large")
+        blob = json.loads(response)
+        require(blob.get("type") == "file" and blob.get("path") == CONFIGURATION_PATH and
+                blob.get("encoding") == "base64", "configuration must be the fixed regular ConfigMap file")
+        require(type(blob.get("size")) is int and 0 < blob["size"] <= MAX_CONFIGURATION_BYTES,
+                "configuration exceeds its bounded size")
+        require(isinstance(blob.get("content"), str), "configuration content must be base64 text")
+        try:
+            data = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("configuration has invalid base64 content") from None
+        require(len(data) == blob["size"], "configuration byte length differs from its Git blob")
+        git_sha = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        require(blob.get("sha") == git_sha, "configuration bytes differ from their Git blob identity")
+    else:
+        canonical = Path(__file__).resolve().parents[2] / CONFIGURATION_PATH
+        require(canonical.is_file() and not canonical.is_symlink(), "canonical configuration must be a regular file")
+        with canonical.open("rb") as source:
+            data = source.read(MAX_CONFIGURATION_BYTES + 1)
+        require(0 < len(data) <= MAX_CONFIGURATION_BYTES, "canonical configuration exceeds its bounded size")
+    with args.output.open("xb") as output:
+        output.write(data)
+    values = "revision=" + revision + "\n"
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(values)
+    else:
+        print(values, end="")
 
 
 def commit_snapshot(source, source_sha):
@@ -162,6 +214,12 @@ def validate_ghcr(candidate):
         require(set(validator["evidence"]) == set(OPERATOR_EVIDENCE), "operator evidence inventory differs")
         require(all(HASH.fullmatch(value) for value in validator["evidence"].values()), "invalid operator evidence hash")
     require(HASH.fullmatch(candidate["config_sha256"]), "invalid configuration hash")
+    if "configuration" in candidate:
+        configuration = candidate["configuration"]
+        require(candidate["schema_version"] == 2 and set(configuration) == {"repository", "revision", "path"} and
+                configuration["repository"] == INFRASTRUCTURE_REPOSITORY and
+                SHA.fullmatch(configuration["revision"]) and configuration["path"] == CONFIGURATION_PATH,
+                "invalid sealed configuration source")
 
 
 def validate_upstream(upstream, version, source_sha):
@@ -230,6 +288,10 @@ def capture_ghcr(args):
         "validator": {"repository": "CraftedSignal/infrastructure", "sha": args.infrastructure_sha, "run_id": args.run_id},
         "config_sha256": digest(args.config),
     }
+    configuration_revision = getattr(args, "configuration_revision", None)
+    if configuration_revision:
+        candidate["configuration"] = {"repository": INFRASTRUCTURE_REPOSITORY,
+                                      "revision": configuration_revision, "path": CONFIGURATION_PATH}
     validate(candidate)
     require(upstream["version"] == args.version, "requested release version differs")
     require(inspected["Digest"] == upstream["image_digest"], "inspected image differs from attested release digest")
@@ -240,7 +302,11 @@ def capture_ghcr(args):
     require(not args.bundle.exists(), "candidate destination already exists")
     args.bundle.mkdir(parents=True)
     (args.bundle / "candidate.json").write_bytes(json_bytes(candidate))
-    (args.bundle / "checksums.sha256").write_text(digest(args.bundle / "candidate.json") + "  candidate.json\n")
+    names = ["candidate.json"]
+    if configuration_revision:
+        (args.bundle / "configmap.yaml").write_bytes(args.config.read_bytes())
+        names.append("configmap.yaml")
+    (args.bundle / "checksums.sha256").write_text("".join(digest(args.bundle / name) + "  " + name + "\n" for name in names))
     print(digest(args.bundle / "checksums.sha256"))
 
 
@@ -372,9 +438,13 @@ def verify(args):
     require(digest(args.bundle / "checksums.sha256") == args.checksums_sha256, "checksum manifest differs from validation job")
     candidate = json.loads((args.bundle / "candidate.json").read_text())
     names = ("candidate.json",) if candidate["schema_version"] in GHCR_SCHEMAS else ("candidate.json", "image.tar")
+    if "configuration" in candidate:
+        names += ("configmap.yaml",)
     expected = "".join(digest(args.bundle / name) + "  " + name + "\n" for name in names)
     require((args.bundle / "checksums.sha256").read_text() == expected, "artifact bytes do not match checksums")
     validate(candidate)
+    if "configuration" in candidate:
+        require(digest(args.bundle / "configmap.yaml") == candidate["config_sha256"], "sealed configuration differs from validated candidate")
     require(candidate["source"]["sha"] == args.source_sha, "candidate source mismatch")
     if candidate["schema_version"] in GHCR_SCHEMAS:
         require(candidate["validator"]["sha"] == args.infrastructure_sha, "candidate validator mismatch")
@@ -433,7 +503,14 @@ def propose(args):
     """Write a review artifact only; never change the committed deployment inputs."""
     manifest, record = proposed_files(args)
     require(not args.output_directory.exists(), "proposal destination already exists")
-    changes = ((args.manifest, "deployment.yaml", manifest), (args.record, "release-prod.json", record))
+    changes = [(args.manifest, "deployment.yaml", manifest), (args.record, "release-prod.json", record)]
+    candidate = json.loads(args.candidate.read_text())
+    current_config = getattr(args, "current_config", None)
+    if "configuration" in candidate:
+        require(current_config is not None, "sealed configuration must be included with its pin proposal")
+        changes.append((current_config, "configmap.yaml", args.config.read_text()))
+    else:
+        require(current_config is None, "configuration proposal requires a sealed configuration source")
     patch = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
                     for path, name, content in changes
                     for line in difflib.unified_diff(path.read_text().splitlines(keepends=True), content.splitlines(keepends=True),
@@ -442,7 +519,7 @@ def propose(args):
     for _, name, content in changes:
         (args.output_directory / name).write_text(content)
     (args.output_directory / "threat-bot-release.patch").write_text(patch)
-    print("Prepared a paired manifest and release record proposal. Review and merge both paths before a separate deployment.")
+    print("Prepared a paired manifest, release record and any sealed configuration. Review and merge all proposed paths before a separate deployment.")
 
 
 def validate_pin(args):
@@ -492,9 +569,13 @@ def validate_pin(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("export", "check-context", "capture", "resolve-ghcr", "normalize-docker-inspection", "capture-ghcr", "capture-ghcr-operator", "verify", "propose", "validate-pin"):
+    for command in ("export", "check-context", "capture", "stage-configuration", "resolve-ghcr", "normalize-docker-inspection", "capture-ghcr", "capture-ghcr-operator", "verify", "propose", "validate-pin"):
         sub = commands.add_parser(command)
         sub.set_defaults(function=globals()[command.replace("-", "_")])
+        if command == "stage-configuration":
+            sub.add_argument("--configuration-revision", default="")
+            sub.add_argument("--infrastructure-sha", required=True)
+            sub.add_argument("--output", type=Path, required=True)
         if command in ("export", "check-context", "capture"):
             sub.add_argument("--source", type=Path, required=True)
             sub.add_argument("--context", type=Path, required=True)
@@ -512,6 +593,7 @@ def main():
             sub.add_argument("--run-id", required=True)
         if command == "capture-ghcr":
             sub.add_argument("--inspection", type=Path, required=True)
+            sub.add_argument("--configuration-revision")
         if command == "normalize-docker-inspection":
             sub.add_argument("--image", required=True)
             sub.add_argument("--inspection", type=Path, required=True)
@@ -543,6 +625,7 @@ def main():
             sub.add_argument("--candidate", type=Path, required=True)
             sub.add_argument("--output-directory", type=Path, required=True)
             sub.add_argument("--digest", required=True)
+            sub.add_argument("--current-config", type=Path)
     args = parser.parse_args()
     try:
         args.function(args)
