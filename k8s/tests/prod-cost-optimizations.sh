@@ -196,7 +196,7 @@ temporal = temporal_values.fetch("server")
 base_temporal_values = YAML.load_file(File.join(root, "k8s/temporal/values-base.yaml"))
 assert_equal(
   "#{base_temporal_values.dig("server", "image", "repository")}:#{base_temporal_values.dig("server", "image", "tag")}",
-  "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server:1.32.2-craftedsignal.3@sha256:e95aab7fb120fe2d732956e23e023951759d8f5d399c2aaa1e668b28f4d17520",
+  "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server:1.32.2-craftedsignal.4@sha256:f1d8bd1d21047e951cff5042a21e57fd115d9b9f0b853f8aef550eae404c9a7c",
   "Temporal server image",
 )
 ADMIN_TOOLS_REF = "temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754"

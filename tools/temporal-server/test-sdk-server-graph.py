@@ -32,7 +32,7 @@ def main():
             "go", "test", "-overlay=" + str(overlay), "-mod=readonly", "-race", "-count=1",
             "go.temporal.io/sdk/...",
         ], cwd=source / "server", check=True,
-            env={**os.environ, "GOTOOLCHAIN": "go1.26.11"})
+            env={**os.environ, "GOTOOLCHAIN": "go1.26.12"})
 
 
 if __name__ == "__main__":

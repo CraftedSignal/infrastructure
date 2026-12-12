@@ -187,10 +187,10 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         pin = entries[0]
         repository = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
-        digest = "sha256:e95aab7fb120fe2d732956e23e023951759d8f5d399c2aaa1e668b28f4d17520"
-        tag = "1.32.2-craftedsignal.3@" + digest
+        digest = "sha256:f1d8bd1d21047e951cff5042a21e57fd115d9b9f0b853f8aef550eae404c9a7c"
+        tag = "1.32.2-craftedsignal.4@" + digest
         self.assertEqual(pin, {"repository": repository, "source": "k8s/temporal/values-base.yaml",
-                               "digest_marker": "tag: 1.32.2-craftedsignal.3@sha256:", "required": True})
+                               "digest_marker": "tag: 1.32.2-craftedsignal.4@sha256:", "required": True})
 
         # Independently inspect the real server.image block, rather than a
         # digest elsewhere in this values file (such as the admin-tools pin).
@@ -246,7 +246,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         pin = entries[0]
         marker = pin["digest_marker"]
-        contents = ["", "tag: 1.32.2-craftedsignal.3\n", marker + "abc\n",
+        contents = ["", "tag: 1.32.2-craftedsignal.4\n", marker + "abc\n",
                     "tag: 1.32.2-craftedsignal.2@" + DIGEST + "\n",
                     marker + "a" * 64 + "\n" + marker + "b" * 64 + "\n"]
         with tempfile.TemporaryDirectory() as directory:
