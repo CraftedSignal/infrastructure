@@ -92,6 +92,56 @@ run "production_perimeter_is_enforced_by_default" {
   assert {
     condition = one([
       for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+      toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset([
+        "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
+        "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com",
+        "pubsub.googleapis.com", "secretmanager.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com",
+        ]) && alltrue([
+        for operation in policy.ingress_to[0].operations :
+        length(operation.method_selectors) == 1 && alltrue([
+          for selector in operation.method_selectors :
+          operation.service_name == "artifactregistry.googleapis.com" ? (
+            selector.permission == "artifactregistry.repositories.get" &&
+            (selector.method == null || selector.method == "")
+            ) : (
+            selector.method == "*" &&
+            (selector.permission == null || selector.permission == "")
+          )
+        ])
+      ])
+      if policy.title == "terraform-prod"
+    ])
+    error_message = "The existing production Terraform rule must retain its nine method operations and add only the exact repository metadata read permission for the same identity, project and source."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["artifactregistry.googleapis.com", "storage.googleapis.com"]) &&
+      alltrue([
+        for operation in policy.ingress_to[0].operations :
+        toset([for selector in operation.method_selectors : selector.method]) == (
+          operation.service_name == "artifactregistry.googleapis.com" ? toset(["artifactregistry.googleapis.com/DockerRead"]) : toset([
+            "google.storage.buckets.get", "google.storage.buckets.testIamPermissions",
+            "google.storage.objects.create", "google.storage.objects.delete", "google.storage.objects.get",
+            "google.storage.objects.list", "google.storage.objects.update",
+          ])
+          ) && alltrue([
+            for selector in operation.method_selectors : selector.permission == null || selector.permission == ""
+        ])
+      ])
+      if policy.title == "terraform-prod-shared"
+    ])
+    error_message = "Production repository metadata refresh must preserve the separate shared image-read and Terraform state methods."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
       contains([for operation in policy.ingress_to[0].operations : operation.service_name], "pubsub.googleapis.com")
       if policy.title == "terraform-shared-prod-secrets"
     ])
