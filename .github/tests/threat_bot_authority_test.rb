@@ -63,6 +63,7 @@ class ThreatBotAuthorityTest < Minitest::Test
     record = JSON.parse(File.read(File.join(ROOT, "k8s/threat-bot/release-prod.json")))
     canonical = YAML.safe_load(File.read(File.join(ROOT, "k8s/threat-bot/deployment.yaml")))
     assert_equal record.dig("source", "sha"), canonical.dig("spec", "template", "metadata", "labels", "app.kubernetes.io/version")
+    assert_equal record.fetch("config_sha256"), canonical.dig("spec", "template", "metadata", "annotations", "threat-bot.craftedsignal.io/config-sha256")
   end
 
   def test_publisher_cache_is_writable_and_bounded_outside_the_database_claim

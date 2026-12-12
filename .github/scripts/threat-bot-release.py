@@ -465,6 +465,43 @@ def pod_label_block(manifest):
     return matches[0]
 
 
+def pod_metadata(manifest):
+    matches = list(re.finditer(r"(^  template:\n    metadata:\n)((?:      [^ \t\n][^\n]*\n|        [^ \t\n][^\n]*\n|[ \t]*\n)+)(?=    spec:\n)", manifest, re.M))
+    require(len(matches) == 1, "expected one unambiguous pod metadata block")
+    block = matches[0]
+    lines, sections, current = block[2].splitlines(keepends=True), {}, None
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        heading = re.fullmatch(r"      (labels|annotations):\n", line)
+        if heading:
+            current = heading[1]
+            require(current not in sections, "duplicate pod metadata section")
+            sections[current] = {}
+            continue
+        item = re.fullmatch(r"        ([A-Za-z0-9_./-]+): ([^\n]+)\n", line)
+        require(item is not None and current is not None, "pod metadata requires unambiguous flat plain keys")
+        require(item[1] not in sections[current], "duplicate pod metadata key")
+        sections[current][item[1]] = (item[2], index)
+    require(tuple(sections) in (("labels",), ("labels", "annotations")), "unsupported pod metadata layout")
+    return block, lines, sections
+
+
+def set_pod_configuration_checksum(manifest, checksum):
+    require(HASH.fullmatch(checksum), "invalid pod configuration checksum")
+    block, lines, sections = pod_metadata(manifest)
+    key = "threat-bot.craftedsignal.io/config-sha256"
+    line = '        ' + key + ': "' + checksum + '"\n'
+    annotations = sections.get("annotations")
+    if annotations is None:
+        lines += ["      annotations:\n", line]
+    elif key in annotations:
+        lines[annotations[key][1]] = line
+    else:
+        lines.append(line)
+    return manifest[:block.start(2)] + "".join(lines) + manifest[block.end(2):]
+
+
 def proposed_files(args):
     candidate = json.loads(args.candidate.read_text())
     validate(candidate)
@@ -481,6 +518,7 @@ def proposed_files(args):
     if count == 0:
         labels += '        app.kubernetes.io/version: "' + source["sha"] + '"\n'
     manifest = manifest[:block.start(2)] + labels + manifest[block.end(2):]
+    manifest = set_pod_configuration_checksum(manifest, candidate["config_sha256"])
     for key, value in (("source-repository", source["repository"]), ("source-revision", source["sha"])):
         pattern = r"^(    threat-bot\.craftedsignal\.io/" + key + r": ).+$"
         manifest, count = re.subn(pattern, lambda match: match[1] + '"' + value + '"', manifest, flags=re.M)
@@ -552,6 +590,10 @@ def validate_pin(args):
                     re.findall(r'^        app\.kubernetes\.io/version: "([^"\n]+)"$', labels, re.M) == [source["sha"]],
                     "pod version label and release record source differ")
         require(record["config_sha256"] == digest(args.config), "committed configuration differs from validated candidate")
+        annotations = pod_metadata(manifest)[2].get("annotations", {})
+        checksum = annotations.get("threat-bot.craftedsignal.io/config-sha256", (None,))[0]
+        require(checksum == '"' + record["config_sha256"] + '"',
+                "pod configuration checksum differs from validated candidate")
     digest_image = image["repository"] + "@" + image["digest"]
     require(re.findall(r"^[ \t]*image:[ \t]*(.*)$", manifest, re.M) == [digest_image], "manifest and release record image differ")
     for key, value in (("source-repository", source["repository"]), ("source-revision", source["sha"])):

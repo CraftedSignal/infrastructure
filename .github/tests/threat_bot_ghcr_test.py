@@ -247,6 +247,82 @@ class GHCRReleaseTest(unittest.TestCase):
                         self.assertNotEqual(rejected.returncode, 0)
                         self.assertNotIn("digest_image=", rejected.stdout)
 
+    def test_same_image_configuration_change_changes_only_the_pod_configuration_checksum(self):
+        manifest = ROOT / "k8s/threat-bot/deployment.yaml"
+        manifests = []
+        for index, config in enumerate(("reviewed config one\n", "reviewed config two\n")):
+            self.config.write_text(config)
+            self.bundle = self.root / ("candidate-" + str(index))
+            self.capture()
+            output = self.root / ("config-proposal-" + str(index))
+            result = run_cli(["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                              "--config", str(self.config), "--manifest", str(manifest),
+                              "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                              "--output-directory", str(output), "--digest", self.digest], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = output / "deployment.yaml"
+            text = manifest.read_text()
+            checksum = hashlib.sha256(self.config.read_bytes()).hexdigest()
+            self.assertIn('        threat-bot.craftedsignal.io/config-sha256: "' + checksum + '"\n', text)
+            manifests.append(text)
+        self.assertNotEqual(manifests[0].split("  template:\n", 1)[1], manifests[1].split("  template:\n", 1)[1],
+                            "A configuration-only change must cause a Kubernetes rollout")
+        strip_checksum = lambda text: re.sub(r"^        threat-bot\.craftedsignal\.io/config-sha256:.*\n", "", text, flags=re.M)
+        self.assertEqual(strip_checksum(manifests[0]), strip_checksum(manifests[1]),
+                         "Image/source and every other workload setting must stay identical")
+
+    def test_canonical_pin_rejects_missing_wrong_duplicate_and_misplaced_configuration_checksum(self):
+        self.capture()
+        output = self.root / "configuration-checksum-proposal"
+        result = run_cli(["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                          "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                          "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                          "--output-directory", str(output), "--digest", self.digest], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = output / "deployment.yaml"
+        correct = manifest.read_text()
+        line = '        threat-bot.craftedsignal.io/config-sha256: "' + hashlib.sha256(self.config.read_bytes()).hexdigest() + '"\n'
+        self.assertEqual(correct.count(line), 1)
+        check = ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr",
+                 "--config", str(self.config), "--manifest", str(manifest), "--record", str(output / "release-prod.json")]
+        self.assertEqual(run_cli(check, capture_output=True).returncode, 0)
+        damages = {
+            "missing": correct.replace(line, ""),
+            "wrong": correct.replace(line, line.replace(hashlib.sha256(self.config.read_bytes()).hexdigest(), "f" * 64)),
+            "duplicate": correct.replace(line, line + line),
+            "blank-separated-duplicate": correct.replace(line, line + "\n" + line),
+            "quoted-key-duplicate": correct.replace(line, line + line.replace("config-sha256:", 'config-sha256":').replace("        threat-bot", '        "threat-bot')),
+            "duplicate-annotation-map": correct.replace("      annotations:\n", "      annotations:\n      annotations:\n"),
+            "wrong-scope": correct.replace(line, "").replace("  annotations:\n", "  annotations:\n" + line[4:], 1),
+        }
+        for name, damaged in damages.items():
+            with self.subTest(damage=name):
+                manifest.write_text(damaged)
+                rejected = run_cli(check, capture_output=True, text=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertNotIn("digest_image=", rejected.stdout)
+
+    def test_proposal_adds_missing_checksum_and_preserves_unrelated_pod_annotations(self):
+        self.capture()
+        original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        missing = re.sub(r"      annotations:\n        threat-bot\.craftedsignal\.io/config-sha256:[^\n]*\n", "", original)
+        unrelated = original.replace("      annotations:\n", '      annotations:\n        example.invalid/note: "preserve"\n')
+        for index, before in enumerate((missing, unrelated)):
+            with self.subTest(previous_annotations=index):
+                manifest = self.root / "deployment.yaml"
+                manifest.write_text(before)
+                output = self.root / ("annotation-proposal-" + str(index))
+                result = run_cli(["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                                  "--config", str(self.config), "--manifest", str(manifest),
+                                  "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                                  "--output-directory", str(output), "--digest", self.digest], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = (output / "deployment.yaml").read_text()
+                self.assertIn('        threat-bot.craftedsignal.io/config-sha256: "' + hashlib.sha256(self.config.read_bytes()).hexdigest() + '"\n', text)
+                if index == 1:
+                    self.assertIn('        example.invalid/note: "preserve"\n', text)
+                self.assertEqual(manifest.read_text(), before)
+
     def test_sealed_metadata_rejects_tampering_before_cloud_authentication(self):
         self.capture()
         checksum = hashlib.sha256((self.bundle / "checksums.sha256").read_bytes()).hexdigest()

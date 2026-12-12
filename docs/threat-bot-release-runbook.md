@@ -78,6 +78,13 @@ manifest, and the former private-source workflow cannot act as a fallback.
 Historical bootstrap records cannot authorize a canonical deployment, even when
 the variable is enabled.
 
+Each canonical proposal binds the validated ConfigMap file SHA-256 into
+`spec.template.metadata.annotations[threat-bot.craftedsignal.io/config-sha256]`.
+Pin validation requires this annotation to match the release record and exact
+configuration bytes. A configuration-only change therefore starts a new
+`Recreate` rollout even when the image is unchanged; repeating an identical
+image/configuration tuple leaves the pod template unchanged.
+
 The public application now publishes automatic releases from `main`; its first
 release is `v0.1.0`. Public source and package access are separate controls, so
 verify anonymous GHCR access for every handoff. Automatic release publication
