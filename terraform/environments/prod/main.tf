@@ -304,14 +304,15 @@ module "platform" {
 module "shared_waf" {
   source = "../../modules/shared-waf"
 
-  project_id       = var.project_id
-  environment      = local.environment
-  app_domain       = var.app_domain
-  feed_domain      = var.feed_notifier_domain
-  feed_site_origin = var.feed_notifier_site_origin
-  reporting_domain = "reporting.craftedsignal.io"
-  downloads_domain = var.downloads_domain
-  enable_downloads = var.enable_downloads
+  project_id         = var.project_id
+  environment        = local.environment
+  app_domain         = var.app_domain
+  feed_domain        = var.feed_notifier_domain
+  feed_site_origin   = var.feed_notifier_site_origin
+  static_site_domain = "feed.craftedsignal.io"
+  reporting_domain   = "reporting.craftedsignal.io"
+  downloads_domain   = var.downloads_domain
+  enable_downloads   = var.enable_downloads
 
   app_recaptcha_score_threshold     = 0.3
   feed_recaptcha_score_threshold    = 0.5
