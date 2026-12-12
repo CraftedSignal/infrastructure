@@ -162,7 +162,7 @@ locals {
       identities = ["serviceAccount:sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]
       source     = "*"
-      operations = {
+      operations = merge({
         for service in [
           "cloudkms.googleapis.com", "container.googleapis.com",
           "logging.googleapis.com", "monitoring.googleapis.com",
@@ -170,10 +170,9 @@ locals {
           "sqladmin.googleapis.com", "storage.googleapis.com",
           "iamcredentials.googleapis.com",
         ] : service => ["*"]
-      }
-      permission_operations = {
-        "artifactregistry.googleapis.com" = ["artifactregistry.repositories.get"]
-      }
+        }, {
+        "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository"]
+      })
     }
     # Terraform state (craftedsignal-tfstate) and image digests live in shared.
     "terraform-prod-shared" = {
@@ -489,22 +488,6 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
               }
             }
           }
-
-          dynamic "operations" {
-            for_each = try(ingress_policies.value.permission_operations, {})
-
-            content {
-              service_name = operations.key
-
-              dynamic "method_selectors" {
-                for_each = operations.value
-
-                content {
-                  permission = method_selectors.value
-                }
-              }
-            }
-          }
         }
       }
     }
@@ -580,22 +563,6 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
                   content {
                     method = method_selectors.value
-                  }
-                }
-              }
-            }
-
-            dynamic "operations" {
-              for_each = try(ingress_policies.value.permission_operations, {})
-
-              content {
-                service_name = operations.key
-
-                dynamic "method_selectors" {
-                  for_each = operations.value
-
-                  content {
-                    permission = method_selectors.value
                   }
                 }
               }

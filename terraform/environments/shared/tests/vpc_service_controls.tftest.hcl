@@ -105,8 +105,8 @@ run "production_perimeter_is_enforced_by_default" {
         length(operation.method_selectors) == 1 && alltrue([
           for selector in operation.method_selectors :
           operation.service_name == "artifactregistry.googleapis.com" ? (
-            selector.permission == "artifactregistry.repositories.get" &&
-            (selector.method == null || selector.method == "")
+            selector.method == "ArtifactRegistry.GetRepository" &&
+            (selector.permission == null || selector.permission == "")
             ) : (
             selector.method == "*" &&
             (selector.permission == null || selector.permission == "")
@@ -115,7 +115,7 @@ run "production_perimeter_is_enforced_by_default" {
       ])
       if policy.title == "terraform-prod"
     ])
-    error_message = "The existing production Terraform rule must retain its nine method operations and add only the exact repository metadata read permission for the same identity, project and source."
+    error_message = "The existing production Terraform rule must retain its nine method operations and add only the exact supported repository metadata read method for the same identity, project and source."
   }
   assert {
     condition = one([
