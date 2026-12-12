@@ -3,32 +3,32 @@
   "configuration": {
     "path": "k8s/threat-bot/configmap.yaml",
     "repository": "CraftedSignal/infrastructure",
-    "revision": "ab7ad1e4b0a46860959e0c5e7813562505852f0e"
+    "revision": "877aa5aacd01151dcfeb35ffee0ffd360ed2ca06"
   },
   "image": {
-    "digest": "sha256:feff53963690ccc2db322da146c9a20071102eb50514cefd614039d25cb7050d",
+    "digest": "sha256:77eabd6b68e36e4956d71554e0afccfee0e4a6af81173b4d93687c29e7d595ce",
     "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
   },
   "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
   "schema_version": 2,
   "source": {
     "repository": "CraftedSignal/threat-bot",
-    "sha": "62740f2e3057bcc26a522668c2cb218c4737e671"
+    "sha": "1c3106519842211f18503c577344bbdd711ad82f"
   },
   "status": "desired-manifest",
   "upstream": {
-    "image": "ghcr.io/craftedsignal/threat-bot@sha256:feff53963690ccc2db322da146c9a20071102eb50514cefd614039d25cb7050d",
-    "image_digest": "sha256:feff53963690ccc2db322da146c9a20071102eb50514cefd614039d25cb7050d",
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:77eabd6b68e36e4956d71554e0afccfee0e4a6af81173b4d93687c29e7d595ce",
+    "image_digest": "sha256:77eabd6b68e36e4956d71554e0afccfee0e4a6af81173b4d93687c29e7d595ce",
     "platform": "linux/amd64",
     "repository": "CraftedSignal/threat-bot",
-    "revision": "62740f2e3057bcc26a522668c2cb218c4737e671",
+    "revision": "1c3106519842211f18503c577344bbdd711ad82f",
     "schema_version": 1,
-    "version": "v0.2.51",
+    "version": "v0.5.0",
     "workflow": ".github/workflows/release.yml"
   },
   "validator": {
     "repository": "CraftedSignal/infrastructure",
-    "run_id": "48968518834",
-    "sha": "ab7ad1e4b0a46860959e0c5e7813562505852f0e"
+    "run_id": "49006821077",
+    "sha": "877aa5aacd01151dcfeb35ffee0ffd360ed2ca06"
   }
 }
