@@ -127,16 +127,17 @@ module "networking" {
 module "security" {
   source = "../../modules/security"
 
-  project_id                     = var.project_id
-  project_number                 = data.google_project.current.number
-  region                         = var.region
-  environment                    = local.environment
-  workload_identity_pool_name    = var.workload_identity_pool_name
-  public_identity_prepared       = var.public_identity_prepared
-  github_repo                    = var.github_repo
-  enable_downloads               = var.enable_downloads
-  enable_access_approval         = true
-  access_approval_approver_email = var.human_operator_email
+  project_id                       = var.project_id
+  project_number                   = data.google_project.current.number
+  region                           = var.region
+  environment                      = local.environment
+  workload_identity_pool_name      = var.workload_identity_pool_name
+  public_identity_prepared         = var.public_identity_prepared
+  github_repo                      = var.github_repo
+  enable_downloads                 = var.enable_downloads
+  terraform_feed_resources_enabled = true
+  enable_access_approval           = true
+  access_approval_approver_email   = var.human_operator_email
   # The separate organization billing-domain exception does not grant that
   # domain access to production IAM. Preserve production's narrower boundary.
   allowed_policy_member_domains         = var.allowed_policy_member_domains

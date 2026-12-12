@@ -1,18 +1,18 @@
 variable "feed_site_image" {
   type        = string
-  default     = ""
-  description = "Digest-pinned static feed image; empty bootstraps registry and DNS certificates only."
+  default     = "europe-west1-docker.pkg.dev/craftedsignal-prod/feed-site/feed-site@sha256:f676da213495ca4742c4859fe657d6117284d985c62dcfebc800b897052644c7"
+  description = "Bootstrap image for the enabled static site; protected site releases own later image updates."
 }
 
 variable "feed_site_activate_tls" {
   type        = bool
-  default     = false
+  default     = true
   description = "Enable only after both Certificate Manager certificates are ACTIVE."
 }
 
 variable "feed_site_activate_dns" {
   type        = bool
-  default     = false
+  default     = true
   description = "Cut over feed DNS only after image, host routing and TLS were verified directly against the LB."
 }
 
@@ -38,8 +38,8 @@ resource "cloudflare_dns_record" "feed_site_authorization" {
   include_shadow_metadata = false
 }
 
-# Existing feed CNAME must be imported under this address at cutover so the
-# switch is an in-place update and rollback preserves its original target.
+# Existing feed A record is imported under this address for an in-place cutover.
+# Retire the other three legacy Pages A records only after LB/TLS health checks.
 resource "cloudflare_dns_record" "feed_site" {
   count                   = var.feed_site_activate_dns ? 1 : 0
   zone_id                 = var.cloudflare_zone_id
