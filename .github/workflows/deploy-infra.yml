@@ -926,8 +926,8 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/notifier-tools"
           if ! (
             export GOBIN="$RUNNER_TEMP/notifier-tools" GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
-            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-            go install -tags=containers_image_openpgp,exclude_graphdriver_btrfs -ldflags='-X main.version=1.57.2' github.com/anchore/syft/cmd/syft@v1.57.2
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 || exit $?
+            go install -tags=containers_image_openpgp,exclude_graphdriver_btrfs -ldflags='-X main.version=1.57.2' github.com/anchore/syft/cmd/syft@v1.57.2 || exit $?
           ) > "$RUNNER_TEMP/notifier-tool-setup.log" 2>&1; then
             echo '::error::Pinned notifier verifier setup failed; private diagnostics remain runner-local'
             exit 1

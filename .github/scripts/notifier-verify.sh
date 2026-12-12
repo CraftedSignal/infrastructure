@@ -6,12 +6,14 @@ umask 077
 work="$RUNNER_TEMP/notifier-promotion"
 mkdir -m 700 "$work"
 if ! (
-  cd "$work"
-  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" fetch "$work"
-  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" inspect "$work"
-  trivy --version > "$work/trivy-version.txt"
-  syft version -o json > "$work/syft-version.json"
-  python3 - "$work" <<'PY'
+  # Conditional subshells do not inherit Bash errexit semantics. Every required
+  # operation must propagate its own failure, including a partial scanner JSON.
+  cd "$work" || exit $?
+  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" fetch "$work" || exit $?
+  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" inspect "$work" || exit $?
+  trivy --version > "$work/trivy-version.txt" || exit $?
+  syft version -o json > "$work/syft-version.json" || exit $?
+  python3 - "$work" <<'PY' || exit $?
 import json,sys
 from pathlib import Path
 work=Path(sys.argv[1])
@@ -25,11 +27,11 @@ PY
     --scanners=vuln,secret --image-config-scanners=secret --pkg-types=os,library \
     --severity=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --ignore-unfixed=false \
     --skip-db-update=false --list-all-pkgs=true --format=json --exit-code=1 \
-    --output "$work/trivy.json"
-  govulncheck -mode=binary -scan=symbol -json "$work/feed-notifier" > "$work/govulncheck.json"
+    --output "$work/trivy.json" || exit $?
+  govulncheck -mode=binary -scan=symbol -json "$work/feed-notifier" > "$work/govulncheck.json" || exit $?
   SYFT_CHECK_FOR_APP_UPDATE=false syft scan --config=/dev/null --from=oci-dir \
-    --scope=squashed "$work/new" --output "spdx-json=$work/sbom.spdx.json"
-  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" reports "$work"
+    --scope=squashed "$work/new" --output "spdx-json=$work/sbom.spdx.json" || exit $?
+  python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" reports "$work" || exit $?
 ) > "$work/scan.log" 2>&1; then
   echo '::error::Notifier immutable artifact or fresh all-severity scan gate failed; diagnostics remain runner-local. No signing permitted.'
   exit 1
