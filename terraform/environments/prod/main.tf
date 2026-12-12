@@ -429,7 +429,7 @@ module "feed_notifier" {
   environment = local.environment
 
   # Source: CraftedSignal/ti-bot@ef4fd1142939fcfb66e359013b547c5e02a11bbc (Go 1.27.4).
-  image             = "${var.region}-docker.pkg.dev/${var.shared_project_id}/craftedsignal/feed-notifier@sha256:9963a89c8907420795046fe30581522c9133320b190a2cff59ee0ab196c879b5"
+  image             = "${var.region}-docker.pkg.dev/${var.shared_project_id}/craftedsignal/feed-notifier@sha256:71f774fe889140d6bdfdb9d8a8ee603baa6c6581bb3c3c55d9647e800254a8b8"
   create_firestore  = var.feed_notifier_create_firestore
   smtp_from         = "CraftedSignal Threat Feed <noreply@craftedsignal.io>"
   site_origin       = var.feed_notifier_site_origin
