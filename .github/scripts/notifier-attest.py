@@ -10,7 +10,7 @@ import subprocess
 import sys
 import datetime
 
-RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-f568144.json').read_text())
+RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-8e5ce59.json').read_text())
 PROJECT = 'craftedsignal-prod'
 NOTE = 'projects/craftedsignal-prod/notes/craftedsignal-prod-attestor-note'
 KEY = 'projects/craftedsignal-prod/locations/europe-west1/keyRings/craftedsignal-prod/cryptoKeys/binauthz-attestor-key/cryptoKeyVersions/2'

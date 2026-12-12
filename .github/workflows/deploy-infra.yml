@@ -944,7 +944,7 @@ jobs:
           case "$NOTIFIER_REQUIRED" in
             true)
               bash "$GITHUB_WORKSPACE/.github/scripts/notifier-verify.sh"
-              python3 - "$GITHUB_WORKSPACE/.github/releases/notifier-f568144.json" <<'PYINFO' >> "$GITHUB_STEP_SUMMARY"
+              python3 - "$GITHUB_WORKSPACE/.github/releases/notifier-8e5ce59.json" <<'PYINFO' >> "$GITHUB_STEP_SUMMARY"
           import json, sys
           release = json.load(open(sys.argv[1]))
           print('Notifier artifact gate passed for the exact saved production plan.')

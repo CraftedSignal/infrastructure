@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-f568144.json').read_text())
+RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-8e5ce59.json').read_text())
 ADDRESS = 'module.feed_notifier.google_cloud_run_v2_service.notifier'
 OLD = RELEASE['image'] + '@' + RELEASE['previous_digest']
 NEW = RELEASE['image'] + '@' + RELEASE['digest']

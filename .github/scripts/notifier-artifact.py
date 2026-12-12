@@ -20,7 +20,7 @@ import sys
 import tarfile
 import urllib.request
 
-RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-f568144.json').read_text())
+RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-8e5ce59.json').read_text())
 MAX_BLOB = 256 * 1024 * 1024
 
 

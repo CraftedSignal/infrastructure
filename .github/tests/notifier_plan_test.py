@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / '.github/scripts/notifier-plan.py'
 OLD = 'europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/feed-notifier@sha256:9963a89c8907420795046fe30581522c9133320b190a2cff59ee0ab196c879b5'
-NEW = 'europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/feed-notifier@sha256:71f774fe889140d6bdfdb9d8a8ee603baa6c6581bb3c3c55d9647e800254a8b8'
+NEW = 'europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/feed-notifier@sha256:f57052dec50d85cc41f8c4d951bf0181b60432611baecd0f3ecc12add899f467'
 ADDRESS = 'module.feed_notifier.google_cloud_run_v2_service.notifier'
 
 
