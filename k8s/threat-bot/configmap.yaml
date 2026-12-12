@@ -28,7 +28,9 @@ data:
 
     publish:
       cache_dir: /app/cache/publisher
-      repo_slug: CraftedSignal/threat-feed
+      repo_slug: CraftedSignal/threat-feed-live
+      object_bucket: craftedsignal-prod-threat-feed-bundles
+      object_prefix: objects/sha256
       site_url: https://feed.craftedsignal.io
       branch: main
       author_name: threat-bot
