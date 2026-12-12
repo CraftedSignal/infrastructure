@@ -118,6 +118,15 @@ resource "google_cloud_run_v2_service" "site" {
       }
     }
   }
+  traffic {
+    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+    percent = 100
+  }
+  # The protected site workflow owns image releases; infrastructure owns the
+  # service boundary and must not roll a newer release back to its bootstrap.
+  lifecycle {
+    ignore_changes = [template[0].containers[0].image, client, client_version]
+  }
 }
 
 resource "google_project_iam_custom_role" "site_release" {

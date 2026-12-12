@@ -28,6 +28,8 @@ run "reviewed_image_is_behind_waf_and_scoped_release_identity" {
   assert {
     condition = (
       google_cloud_run_v2_service.site[0].ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      google_cloud_run_v2_service.site[0].traffic[0].type == "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST" &&
+      google_cloud_run_v2_service.site[0].traffic[0].percent == 100 &&
       google_cloud_run_v2_service.site[0].template[0].scaling[0].min_instance_count == 0 &&
       google_cloud_run_v2_service.site[0].template[0].scaling[0].max_instance_count == 5 &&
       google_cloud_run_v2_service.site[0].template[0].containers[0].ports[0].container_port == 8080 &&
