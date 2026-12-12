@@ -186,8 +186,10 @@ unknown; they remain audit material and cannot pass the canonical deployment gat
 Configuration explicitly targets `https://feed.craftedsignal.io`,
 `CraftedSignal/threat-feed-live`, private immutable payload bucket
 `craftedsignal-prod-threat-feed-bundles` under `objects/sha256`, branch `main`, author `threat-bot`, email
-`threat-bot@users.noreply.github.com`. Feed monitoring remains explicit. Offline
-validation uses benign notifier/Brave placeholders; it does not establish runtime
+`threat-bot@users.noreply.github.com`. Feed monitoring remains explicit.
+The original `CraftedSignal/threat-feed` repository remains the history archive;
+do not rewrite or delete its published history during this migration.
+Offline validation uses benign notifier/Brave placeholders; it does not establish runtime
 Secret provisioning or GitHub App, notifier, provider or model availability.
 
 References: [GHCR access and visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),

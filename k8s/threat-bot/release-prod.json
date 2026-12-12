@@ -1,29 +1,34 @@
 {
-  "config_sha256": "3eb267aa70e98922b4fcafc441cb611fd42280e8e983e63159daad596b8d0fb3",
+  "config_sha256": "851e8d6adf5af733bef6f0b2a77ed3a3a5162a31839dc33d58145f9d13993cb9",
+  "configuration": {
+    "path": "k8s/threat-bot/configmap.yaml",
+    "repository": "CraftedSignal/infrastructure",
+    "revision": "0444907f096f8fcaf331c16380739ad7d8932ba6"
+  },
   "image": {
-    "digest": "sha256:947fbfe842bac24e1a7e523f56ffeb2f77a98731eb3a188503d9f0f07541e2b5",
+    "digest": "sha256:5847e4250614649ca357f556c5e7211fb1d10e0118ca99a12e4e9a20b3cf4d6a",
     "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
   },
   "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
   "schema_version": 2,
   "source": {
     "repository": "CraftedSignal/threat-bot",
-    "sha": "f77221dc1c66e70b65300d37b78d59a1e586c080"
+    "sha": "e779ca2aa8616b82298a8696ef0faa4401eaece5"
   },
   "status": "desired-manifest",
   "upstream": {
-    "image": "ghcr.io/craftedsignal/threat-bot@sha256:947fbfe842bac24e1a7e523f56ffeb2f77a98731eb3a188503d9f0f07541e2b5",
-    "image_digest": "sha256:947fbfe842bac24e1a7e523f56ffeb2f77a98731eb3a188503d9f0f07541e2b5",
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:5847e4250614649ca357f556c5e7211fb1d10e0118ca99a12e4e9a20b3cf4d6a",
+    "image_digest": "sha256:5847e4250614649ca357f556c5e7211fb1d10e0118ca99a12e4e9a20b3cf4d6a",
     "platform": "linux/amd64",
     "repository": "CraftedSignal/threat-bot",
-    "revision": "f77221dc1c66e70b65300d37b78d59a1e586c080",
+    "revision": "e779ca2aa8616b82298a8696ef0faa4401eaece5",
     "schema_version": 1,
-    "version": "v0.2.45",
+    "version": "v0.2.46",
     "workflow": ".github/workflows/release.yml"
   },
   "validator": {
     "repository": "CraftedSignal/infrastructure",
-    "run_id": "47851702116",
-    "sha": "201ab64db96bf2b7d25611ed33f15170742a5a79"
+    "run_id": "48906267032",
+    "sha": "6330ea9ae32935e774e8de4be7a2035800648396"
   }
 }
