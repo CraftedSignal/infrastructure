@@ -121,6 +121,18 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertNotEqual(run_cli(verify, capture_output=True).returncode, 0)
         self.assertNotEqual(run_cli(propose, capture_output=True).returncode, 0)
 
+    def test_default_hosted_path_seals_the_current_main_configuration_too(self):
+        staged = self.root / "main-configmap.yaml"
+        result = run_cli(["python3", str(SCRIPT), "stage-configuration", "--configuration-revision", "",
+                          "--infrastructure-sha", "c" * 40, "--output", str(staged)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "revision=" + "c" * 40)
+        self.config = staged
+        self.capture(configuration_revision=result.stdout.strip().removeprefix("revision="))
+        candidate = json.loads((self.bundle / "candidate.json").read_text())
+        self.assertEqual(candidate["configuration"]["revision"], candidate["validator"]["sha"])
+        self.assertEqual((self.bundle / "configmap.yaml").read_bytes(), (ROOT / "k8s/threat-bot/configmap.yaml").read_bytes())
+
     def test_unknown_upstream_fields_never_enter_candidate_or_proposal(self):
         marker = "PRIVATE-UNEXPECTED-RELEASE-FIELD"
         self.record["unexpected"] = {"nested": marker}
