@@ -96,6 +96,17 @@ existing vulnerability policy without asserting notice completeness.
      --ref main -f action=publish -f version=v0.1.0
    ```
 
+   For a configuration change, leave the configuration PR unmerged and add
+   `-f configuration_revision=<full-reviewed-commit-SHA>`. The commit must be a
+   branch head in `CraftedSignal/infrastructure`. Trusted workflow code on main
+   fetches only `k8s/threat-bot/configmap.yaml` as data, validates it with the
+   exact released image offline, and seals its actual bytes and hash with the
+   candidate. Candidate workflows and source are never checked out or executed.
+   The proposal includes that exact ConfigMap alongside its paired image and
+   release record, so CI can validate all three together before merge. An empty
+   revision uses main's current configuration. Deployment accepts no revision
+   override and still requires the committed configuration hash to match.
+
    `publish` now imports a release; it does not build or release the application.
    No `latest`, abbreviated SHA, prerelease or arbitrary image override is accepted.
 2. The `validate-release` job has `contents: read` and no cloud identity. It
@@ -131,9 +142,9 @@ existing vulnerability policy without asserting notice completeness.
    containing the proposed Deployment, release record and paired patch. It has no
    repository write permission and does not deploy. Review the source SHA, stable
    version, upstream attested record, identical GHCR/Artifact Registry digest,
-   configuration hash and existing state identities. Merge the paired canonical
-   files through the normal maintainer review process. If configuration changes,
-   import a new proposal against it.
+   configuration hash and existing state identities. Merge all proposed canonical
+   files through the normal maintainer review process. If configuration changes
+   after validation, import a new proposal against the new reviewed revision.
 7. Separately dispatch `action=deploy` on infrastructure `main`, leaving `version`
    empty. Before cloud authentication, deployment requires a reviewed GHCR import
    record, verifies that manifest/source/configuration agree, and requires the

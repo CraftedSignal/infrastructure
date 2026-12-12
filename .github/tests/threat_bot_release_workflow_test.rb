@@ -2,6 +2,7 @@
 require "minitest/autorun"
 require "yaml"
 require "open3"
+require "tmpdir"
 
 class ThreatBotReleaseWorkflowTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
@@ -97,5 +98,54 @@ class ThreatBotReleaseWorkflowTest < Minitest::Test
     artifact = steps.find { |step| step.fetch("uses", "").start_with?("actions/upload-artifact@") }
     assert_equal "${{ runner.temp }}/threat-bot-release-proposal/", artifact.dig("with", "path")
     assert_equal 3, artifact.dig("with", "retention-days")
+  end
+
+  def test_reviewed_configuration_is_inert_sealed_data_and_never_a_deploy_override
+    document = workflow
+    inputs = (document["on"] || document[true]).dig("workflow_dispatch", "inputs")
+    assert_equal false, inputs.dig("configuration_revision", "required")
+    validation = document.dig("jobs", "validate-release", "steps")
+    stage = validation.find { |step| step["id"] == "configuration" }
+    assert_equal "${{ inputs.configuration_revision }}", stage.dig("env", "CONFIGURATION_REVISION")
+    assert_includes stage.fetch("run"), 'stage-configuration --configuration-revision "$CONFIGURATION_REVISION"'
+    refute_includes stage.to_s, "checkout"
+    offline = validation.find { |step| step["name"] == "Smoke-test the released image and production configuration offline" }
+    assert_includes offline.fetch("run"), '"$RUNNER_TEMP/threat-bot-configmap.yaml"'
+    assert_includes offline.fetch("run"), "--network none --read-only --cap-drop ALL"
+    assert_includes offline.fetch("run"), "target=/app/config.yaml,readonly"
+    seal = validation.find { |step| step["id"] == "bundle" }
+    assert_equal "${{ steps.configuration.outputs.revision }}", seal.dig("env", "CONFIGURATION_REVISION")
+    assert_includes seal.fetch("run"), '--configuration-revision "$CONFIGURATION_REVISION"'
+    assert_includes seal.fetch("run"), '--config "$RUNNER_TEMP/threat-bot-configmap.yaml"'
+    mirror = document.dig("jobs", "mirror", "steps")
+    verify = mirror.find { |step| step["name"] == "Verify sealed candidate before cloud authentication" }
+    auth = mirror.find { |step| step["name"] == "Authenticate to Google Cloud" }
+    assert_operator mirror.index(verify), :<, mirror.index(auth)
+    proposal = mirror.find { |step| step["name"] == "Prepare reviewed pin proposal" }
+    assert_includes proposal.fetch("run"), '--config "$RUNNER_TEMP/candidate/configmap.yaml" --current-config k8s/threat-bot/configmap.yaml'
+    deploy = document.dig("jobs", "deploy", "steps").find { |step| step["id"] == "pin" }
+    assert_includes deploy.fetch("run"), 'test -z "$CONFIGURATION_REVISION"'
+    assert_includes deploy.fetch("run"), 'validate-pin --require-canonical --require-ghcr'
+  end
+
+  def test_configuration_extraction_rejects_additional_resources_before_image_execution
+    step = workflow.dig("jobs", "validate-release", "steps").find do |item|
+      item["name"] == "Smoke-test the released image and production configuration offline"
+    end
+    command = step.fetch("run").lines.find { |line| line.start_with?("ruby -ryaml ") }
+    refute_nil command
+    config = {"apiVersion" => "v1", "kind" => "ConfigMap", "metadata" => {"name" => "ti-bot-config", "namespace" => "ti-bot"},
+              "data" => {"config.yaml" => "pipeline:\n  auto_publish: false\n"}}
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "threat-bot-configmap.yaml")
+      File.write(path, YAML.dump(config))
+      _output, error, status = Open3.capture3({"RUNNER_TEMP" => directory}, "bash", "-c", command)
+      assert status.success?, error
+      assert_equal config.fetch("data").fetch("config.yaml"), File.read(File.join(directory, "threat-bot-prod.yaml"))
+      File.write(path, YAML.dump(config) + YAML.dump({"apiVersion" => "v1", "kind" => "Secret"}))
+      _output, error, status = Open3.capture3({"RUNNER_TEMP" => directory}, "bash", "-c", command)
+      refute status.success?
+      assert_includes error, "Expected one ConfigMap document"
+    end
   end
 end

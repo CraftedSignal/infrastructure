@@ -18,6 +18,10 @@ on:
         description: 'Publish only: released stable version (vMAJOR.MINOR.PATCH). Leave empty for deploy.'
         required: false
         type: string
+      configuration_revision:
+        description: 'Publish only: optional full commit SHA of a reviewed same-repository configuration branch'
+        required: false
+        type: string
 
 permissions: {}
 
@@ -51,6 +55,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+
+      - name: Stage only the reviewed configuration data
+        id: configuration
+        env:
+          CONFIGURATION_REVISION: ${{ inputs.configuration_revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/threat-bot-release.py stage-configuration --configuration-revision "$CONFIGURATION_REVISION" --infrastructure-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/threat-bot-configmap.yaml"
 
       - name: Require a stable released version
         id: source
@@ -134,7 +147,7 @@ jobs:
           GHCR_IMAGE: ${{ steps.release.outputs.ghcr_image }}
         run: |
           set -euo pipefail
-          ruby -ryaml -e 'File.write(ARGV[1], YAML.safe_load(File.read(ARGV[0])).fetch("data").fetch("config.yaml"))' k8s/threat-bot/configmap.yaml "$RUNNER_TEMP/threat-bot-prod.yaml"
+          ruby -ryaml -e 'raw = File.read(ARGV[0]); abort "Expected one ConfigMap document" unless Psych.parse_stream(raw).children.length == 1; c = YAML.safe_load(raw); abort "Unexpected ConfigMap identity" unless c.fetch("apiVersion") == "v1" && c.fetch("kind") == "ConfigMap" && c.dig("metadata", "name") == "ti-bot-config" && c.dig("metadata", "namespace") == "ti-bot"; File.write(ARGV[1], c.fetch("data").fetch("config.yaml"))' "$RUNNER_TEMP/threat-bot-configmap.yaml" "$RUNNER_TEMP/threat-bot-prod.yaml"
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$GHCR_IMAGE" version
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --env NOTIFIER_DISPATCH_TOKEN=offline-validation-placeholder --mount "type=bind,source=$RUNNER_TEMP/threat-bot-prod.yaml,target=/app/config.yaml,readonly" "$GHCR_IMAGE" -config /app/config.yaml config validate
           bash k8s/tests/threat-bot-durability.sh
@@ -152,9 +165,10 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
           VERSION: ${{ inputs.version }}
+          CONFIGURATION_REVISION: ${{ steps.configuration.outputs.revision }}
         run: |
           set -euo pipefail
-          checksum="$(python3 .github/scripts/threat-bot-release.py capture-ghcr --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --inspection "$RUNNER_TEMP/upstream-release/inspection.json" --version "$VERSION" --source-sha "$SOURCE_SHA" --infrastructure-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --config k8s/threat-bot/configmap.yaml --bundle "$RUNNER_TEMP/candidate")"
+          checksum="$(python3 .github/scripts/threat-bot-release.py capture-ghcr --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --inspection "$RUNNER_TEMP/upstream-release/inspection.json" --version "$VERSION" --source-sha "$SOURCE_SHA" --infrastructure-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --configuration-revision "$CONFIGURATION_REVISION" --config "$RUNNER_TEMP/threat-bot-configmap.yaml" --bundle "$RUNNER_TEMP/candidate")"
           echo "checksums-sha256=$checksum" >> "$GITHUB_OUTPUT"
 
       - name: Recheck current main before operation
@@ -248,11 +262,11 @@ jobs:
           DIGEST: ${{ steps.publish-image.outputs.image-digest }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/threat-bot-release.py propose --candidate "$RUNNER_TEMP/candidate/candidate.json" --config k8s/threat-bot/configmap.yaml --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --digest "$DIGEST" --output-directory "$RUNNER_TEMP/threat-bot-release-proposal"
+          python3 .github/scripts/threat-bot-release.py propose --candidate "$RUNNER_TEMP/candidate/candidate.json" --config "$RUNNER_TEMP/candidate/configmap.yaml" --current-config k8s/threat-bot/configmap.yaml --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --digest "$DIGEST" --output-directory "$RUNNER_TEMP/threat-bot-release-proposal"
           {
             echo '## Threat Bot released image mirrored'
             echo "Immutable image: ${AR_REGISTRY}/${AR_IMAGE}@${DIGEST}"
-            echo 'Review the paired manifest and release record patch. After merge, dispatch action=deploy with version empty.'
+            echo 'Review the paired manifest, release record and exact validated configuration patch. After merge, dispatch action=deploy with version and configuration_revision empty.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Recheck current main before operation
@@ -293,9 +307,11 @@ jobs:
         id: pin
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          CONFIGURATION_REVISION: ${{ inputs.configuration_revision }}
         run: |
           set -euo pipefail
           test -z "$REQUESTED_VERSION" || { echo '::error::Deploy accepts only the committed manifest; leave version empty'; exit 1; }
+          test -z "$CONFIGURATION_REVISION" || { echo '::error::Deploy accepts only committed configuration; leave configuration_revision empty'; exit 1; }
           python3 .github/scripts/threat-bot-release.py validate-pin --require-canonical --require-ghcr --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --config k8s/threat-bot/configmap.yaml
 
       - name: Authenticate to Google Cloud

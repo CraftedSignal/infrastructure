@@ -3,9 +3,9 @@
 
 # Production image (digest-based for immutability)
 # Update the digest for each deployment to ensure reproducible releases
-# Source: CraftedSignal/platform@7e87b59f2ec317a357bad637b1a549915dd2dc71
+# Source: CraftedSignal/platform@2484bc479366da70221e1586803483f5d1d3d743
 image:
-  digest: "sha256:696825d2ace442e751afe3e422c70189843c68313b86042344949fb15c434b74"
+  digest: "sha256:ef36884cb494e9df6f4b8b61f4e69ce92963a2c80125f6fa2595154c425c0fd6"
 
 # Share reliable confidential capacity with Temporal. A separate Spot class
 # kept lightly loaded nodes alive even when the reliable pool had free capacity.
@@ -136,6 +136,8 @@ env:
     value: "https://app.craftedsignal.io"
   - name: GOOGLE_CLOUD_PROJECT
     value: "craftedsignal-prod"
+  - name: THREAT_FEED_RELEASE_URL
+    value: "https://api.github.com/repos/CraftedSignal/threat-feed-live/releases/latest"
 
 # Load license key and credentials from Secrets as env vars
 envFrom:
