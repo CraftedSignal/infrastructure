@@ -65,6 +65,7 @@ locals {
   # Services that list no supportedMethods (aiplatform, cloudkms, secretmanager,
   # sqladmin, iamcredentials, monitoring, container) accept only "*"; the API
   # rejects the whole perimeter update otherwise.
+  # Optional permission_operations use IAM permissions instead of method names.
   vpcsc_ingress_rules_base = {
     "github-wif-threat-feed-site" = {
       identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"]
@@ -169,6 +170,9 @@ locals {
           "sqladmin.googleapis.com", "storage.googleapis.com",
           "iamcredentials.googleapis.com",
         ] : service => ["*"]
+      }
+      permission_operations = {
+        "artifactregistry.googleapis.com" = ["artifactregistry.repositories.get"]
       }
     }
     # Terraform state (craftedsignal-tfstate) and image digests live in shared.
@@ -485,6 +489,22 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
               }
             }
           }
+
+          dynamic "operations" {
+            for_each = try(ingress_policies.value.permission_operations, {})
+
+            content {
+              service_name = operations.key
+
+              dynamic "method_selectors" {
+                for_each = operations.value
+
+                content {
+                  permission = method_selectors.value
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -560,6 +580,22 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
                   content {
                     method = method_selectors.value
+                  }
+                }
+              }
+            }
+
+            dynamic "operations" {
+              for_each = try(ingress_policies.value.permission_operations, {})
+
+              content {
+                service_name = operations.key
+
+                dynamic "method_selectors" {
+                  for_each = operations.value
+
+                  content {
+                    permission = method_selectors.value
                   }
                 }
               }
