@@ -309,15 +309,15 @@ run "static_feed_host_is_read_only_without_notifier_route_restrictions" {
     enable_downloads   = false
   }
   assert {
-    condition = one([for rule in google_compute_security_policy.shared.rule : strcontains(rule.match[0].expr[0].expression, "request.headers['host'] == 'feed.example.com'") if rule.priority == 10000])
+    condition     = one([for rule in google_compute_security_policy.shared.rule : strcontains(rule.match[0].expr[0].expression, "request.headers['host'] == 'feed.example.com'") if rule.priority == 10000])
     error_message = "The known static feed hostname must pass the unknown-host boundary."
   }
   assert {
-    condition = one([for rule in google_compute_security_policy.shared.rule : rule.action == "deny(403)" && !rule.preview && rule.match[0].expr[0].expression == "request.headers['host'] == 'feed.example.com' && !(request.method == 'GET' || request.method == 'HEAD')" if rule.priority == 1220])
+    condition     = one([for rule in google_compute_security_policy.shared.rule : rule.action == "deny(403)" && !rule.preview && rule.match[0].expr[0].expression == "request.headers['host'] == 'feed.example.com' && !(request.method == 'GET' || request.method == 'HEAD')" if rule.priority == 1220])
     error_message = "The static feed host must reject writes while retaining its full static path tree."
   }
   assert {
-    condition = length([for rule in google_compute_security_policy.shared.rule : rule if length(rule.match[0].expr) > 0]) <= 20
+    condition     = length([for rule in google_compute_security_policy.shared.rule : rule if length(rule.match[0].expr) > 0]) <= 20
     error_message = "Production static hosting must remain within the 20 advanced-rule quota."
   }
 }
