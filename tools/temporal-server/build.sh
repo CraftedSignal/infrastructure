@@ -10,7 +10,7 @@ test -f "$source_dir/sources.json"
 test -d "$source_dir/server/.git"
 test -d "$source_dir/sdk/.git"
 cd "$source_dir/server"
-GOTOOLCHAIN=go1.26.11 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -mod=readonly -trimpath -buildvcs=true \
   -ldflags '-s -w' \
   -o "$source_dir/temporal-server" ./cmd/server

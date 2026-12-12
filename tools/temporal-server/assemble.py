@@ -11,7 +11,7 @@ import tarfile
 
 
 BASE = "docker.io/temporalio/server@sha256:7bf69188a6232fea14869b9cef3d94aa82a1601d99517f7e86c71f22da4e0670"
-TARGET = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server:1.32.2-craftedsignal.3"
+TARGET = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server:1.32.2-craftedsignal.4"
 
 
 def main():
@@ -56,9 +56,9 @@ def main():
     subprocess.run(
         crane + ["mutate", platform_base, "--platform=linux/amd64", "--append", str(os_layer), "--append", str(layer),
                  "--tag", TARGET, "--output", str(output),
-                 "--label", "com.craftedsignal.temporal.patchset=20261205.3",
-                 "--label", "com.temporal.server.version=1.32.2+craftedsignal.3",
-                 "--label", "org.opencontainers.image.version=1.32.2+craftedsignal.3",
+                 "--label", "com.craftedsignal.temporal.patchset=20261212.4",
+                 "--label", "com.temporal.server.version=1.32.2+craftedsignal.4",
+                 "--label", "org.opencontainers.image.version=1.32.2+craftedsignal.4",
                  "--annotation", "org.opencontainers.image.base.name=docker.io/temporalio/server",
                  "--annotation", "org.opencontainers.image.base.digest=" + BASE.split("@", 1)[1]],
         check=True,
