@@ -45,16 +45,19 @@ class GHCRReleaseTest(unittest.TestCase):
         }
         self.bundle = self.root / "candidate"
 
-    def capture(self, *, success=True):
+    def capture(self, *, success=True, configuration_revision=None):
         record, inspection = self.root / "release-record.json", self.root / "inspection.json"
         record.write_text(json.dumps(self.record))
         inspection.write_text(json.dumps(self.inspection))
-        result = run_cli([
+        command = [
             "python3", str(SCRIPT), "capture-ghcr", "--release-record", str(record),
             "--inspection", str(inspection), "--version", "v0.1.0", "--source-sha", self.revision,
             "--config", str(self.config), "--bundle", str(self.bundle),
             "--infrastructure-sha", "c" * 40, "--run-id", "123",
-        ], text=True, capture_output=True)
+        ]
+        if configuration_revision is not None:
+            command += ["--configuration-revision", configuration_revision]
+        result = run_cli(command, text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
@@ -86,6 +89,37 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertEqual(candidate["source"], {"repository": "CraftedSignal/threat-bot", "sha": self.revision})
         self.assertEqual(candidate["config_sha256"], hashlib.sha256(self.config.read_bytes()).hexdigest())
         self.assertNotIn("docker", candidate, "Importer must not claim it built this image")
+
+    def test_sealed_configuration_is_transferred_and_proposed_with_the_matching_pin(self):
+        self.capture(configuration_revision="d" * 40)
+        candidate = json.loads((self.bundle / "candidate.json").read_text())
+        self.assertEqual(candidate["configuration"], {"repository": "CraftedSignal/infrastructure",
+                         "revision": "d" * 40, "path": "k8s/threat-bot/configmap.yaml"})
+        sealed = self.bundle / "configmap.yaml"
+        self.assertEqual(sealed.read_bytes(), self.config.read_bytes())
+        checksum = hashlib.sha256((self.bundle / "checksums.sha256").read_bytes()).hexdigest()
+        verify = ["python3", str(SCRIPT), "verify", "--bundle", str(self.bundle), "--checksums-sha256", checksum,
+                  "--source-sha", self.revision, "--infrastructure-sha", "c" * 40, "--image-id", self.digest]
+        self.assertEqual(run_cli(verify, capture_output=True).returncode, 0)
+        output = self.root / "configuration-proposal"
+        propose = ["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                   "--config", str(sealed), "--current-config", str(ROOT / "k8s/threat-bot/configmap.yaml"),
+                   "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--digest", self.digest,
+                   "--output-directory", str(output)]
+        result = run_cli(propose, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((output / "configmap.yaml").read_bytes(), self.config.read_bytes())
+        self.assertIn("a/k8s/threat-bot/configmap.yaml", (output / "threat-bot-release.patch").read_text())
+        pin = ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr",
+               "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json"),
+               "--config", str(output / "configmap.yaml")]
+        self.assertEqual(run_cli(pin, capture_output=True).returncode, 0)
+        (output / "configmap.yaml").write_text("unvalidated configuration\n")
+        self.assertNotEqual(run_cli(pin, capture_output=True).returncode, 0)
+        sealed.write_text("tampered transfer\n")
+        self.assertNotEqual(run_cli(verify, capture_output=True).returncode, 0)
+        self.assertNotEqual(run_cli(propose, capture_output=True).returncode, 0)
 
     def test_unknown_upstream_fields_never_enter_candidate_or_proposal(self):
         marker = "PRIVATE-UNEXPECTED-RELEASE-FIELD"
