@@ -10,7 +10,7 @@ import subprocess
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--expected-version", default="1.32.2+craftedsignal.3")
+    parser.add_argument("--expected-version", default="1.32.2+craftedsignal.4")
     parser.add_argument("--machine", help="Start this existing Podman VM if stopped, then restore its state")
     args = parser.parse_args()
     archive = args.archive.resolve()

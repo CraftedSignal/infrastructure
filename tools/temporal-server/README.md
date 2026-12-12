@@ -27,6 +27,10 @@ are layered onto that immutable base.
   configured output writer. Configuration and server failures retain their
   failing exit codes and stderr diagnostics.
 
+Release `craftedsignal.4` additionally pins `github.com/klauspost/compress` 1.20.2
+to fix CVE-2026-116591. It retains the same Temporal and SDK commits, schema,
+Go 1.26.11 toolchain, runtime corrections and operating-system layer.
+
 Release `craftedsignal.2` also uses Go 1.26.11 and pins `golang.org/x/net` 0.62.0.
 Its required `x/crypto`, `x/sync`, `x/sys`, `x/term` and `x/text` upgrades are
 recorded with both module and go.mod checksums in
@@ -113,7 +117,7 @@ python3 tools/temporal-server/verify-lifecycle.py /tmp/temporal-server-patched.t
 
 The build is static Linux amd64, matching the production node architecture. It
 uses upstream GoReleaser's `-s -w` stripping, adds `-trimpath`, and identifies the
-binary as `1.32.2+craftedsignal.3` through a source const patch. The upstream
+binary as `1.32.2+craftedsignal.4` through a source const patch. The upstream
 version is a constant, so a linker `-X` flag cannot change it. `assemble.py` uses pinned Go OCI tooling and
 resolves the amd64 manifest from the pinned official image index. It writes an
 image archive and a JSON file containing image, archive, binary, OS layer and

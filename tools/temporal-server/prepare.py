@@ -42,7 +42,7 @@ def main():
     provenance = {
         "build": {
             "toolchain": "go1.26.11", "goos": "linux", "goarch": "amd64", "cgo_enabled": 0,
-            "version": "1.32.2+craftedsignal.3",
+            "version": "1.32.2+craftedsignal.4",
             "flags": ["-mod=readonly", "-trimpath", "-buildvcs=true", "-ldflags=-s -w"],
         }
     }
@@ -62,6 +62,9 @@ def main():
     dependency_patch = patch_dir / "dependencies-security.patch"
     run("git", "apply", "--check", str(dependency_patch), cwd=destination / "server")
     run("git", "apply", str(dependency_patch), cwd=destination / "server")
+    compression_patch = patch_dir / "compress-security.patch"
+    run("git", "apply", "--check", str(compression_patch), cwd=destination / "server")
+    run("git", "apply", str(compression_patch), cwd=destination / "server")
     lifecycle_patch = patch_dir / "lifecycle-output.patch"
     run("git", "apply", "--check", str(lifecycle_patch), cwd=destination / "server")
     run("git", "apply", str(lifecycle_patch), cwd=destination / "server")
@@ -83,6 +86,7 @@ def main():
     apk_lock = patch_dir.parent / "apk-packages.lock.json"
     provenance["security"] = {
         "dependency_patch_sha256": hashlib.sha256(dependency_patch.read_bytes()).hexdigest(),
+        "compression_patch_sha256": hashlib.sha256(compression_patch.read_bytes()).hexdigest(),
         "dependencies": dependencies,
         "apk_lock_sha256": hashlib.sha256(apk_lock.read_bytes()).hexdigest(),
         "alpine": json.loads(apk_lock.read_text()),
