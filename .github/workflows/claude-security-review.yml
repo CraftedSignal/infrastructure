@@ -97,7 +97,7 @@ jobs:
 
       - name: Run Claude Security Analysis
         id: claude-review
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
         env:
           # The action otherwise enables full transcript logging in debug reruns.
           ACTIONS_STEP_DEBUG: "false"
