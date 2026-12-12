@@ -122,10 +122,11 @@ resource "google_cloud_run_v2_service" "site" {
     type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
     percent = 100
   }
-  # The protected site workflow owns image releases and revision names; infrastructure owns the
-  # service boundary and must not roll a newer release back to its bootstrap.
+  # The protected site workflow owns image releases; Cloud Run assigns revision
+  # names. Infrastructure owns the service boundary and must not roll a newer
+  # release back to its bootstrap.
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, template[0].revision, client, client_version]
+    ignore_changes = [template[0].containers[0].image, client, client_version]
   }
 }
 
@@ -161,14 +162,15 @@ resource "google_compute_region_network_endpoint_group" "site" {
 }
 
 resource "google_compute_backend_service" "site" {
-  count                 = var.image != "" ? 1 : 0
-  project               = var.project_id
-  name                  = "feed-site-prod"
-  protocol              = "HTTPS"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  timeout_sec           = 30
-  security_policy       = var.security_policy_id
-  enable_cdn            = true
+  count                   = var.image != "" ? 1 : 0
+  project                 = var.project_id
+  name                    = "feed-site-prod"
+  protocol                = "HTTPS"
+  load_balancing_scheme   = "EXTERNAL_MANAGED"
+  timeout_sec             = 30
+  security_policy         = var.security_policy_id
+  enable_cdn              = true
+  custom_response_headers = ["Access-Control-Allow-Origin: *"]
   cdn_policy {
     cache_mode = "USE_ORIGIN_HEADERS"
     cache_key_policy {

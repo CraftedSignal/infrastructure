@@ -35,6 +35,7 @@ run "reviewed_image_is_behind_waf_and_scoped_release_identity" {
       google_cloud_run_v2_service.site[0].template[0].containers[0].ports[0].container_port == 8080 &&
       google_compute_backend_service.site[0].security_policy == "projects/craftedsignal-test/global/securityPolicies/waf" &&
       google_compute_backend_service.site[0].enable_cdn &&
+      toset(google_compute_backend_service.site[0].custom_response_headers) == toset(["Access-Control-Allow-Origin: *"]) &&
       google_compute_backend_service.site[0].cdn_policy[0].cache_mode == "USE_ORIGIN_HEADERS"
     )
     error_message = "The public site must use the WAF/LB, bounded scaling and origin cache policy."

@@ -324,6 +324,38 @@ resource "google_compute_global_forwarding_rule" "notifier" {
   port_range            = "443"
 }
 
+# Restore plain HTTP availability after moving the site off Pages. This
+# listener only redirects; the existing HTTPS routing and backends stay intact.
+# Omitting host/path overrides and retaining the query preserves canonical URLs.
+resource "google_compute_url_map" "site_http_redirect" {
+  count   = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project = var.project_id
+  name    = "feed-site-http-redirect-${var.environment}"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "site_redirect" {
+  count   = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project = var.project_id
+  name    = "feed-site-http-redirect-${var.environment}"
+  url_map = google_compute_url_map.site_http_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "site_http_redirect" {
+  count                 = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project               = var.project_id
+  name                  = "feed-site-http-redirect-${var.environment}"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  target                = google_compute_target_http_proxy.site_redirect[0].id
+  ip_address            = google_compute_global_address.notifier[0].address
+  port_range            = "80"
+}
+
 # NOTE: When fronted by a serverless NEG the LB authenticates calls into
 # Cloud Run as Google's internal proxy identity — no allUsers binding is
 # required (and org policy blocks it anyway). Leaving Cloud Run with
