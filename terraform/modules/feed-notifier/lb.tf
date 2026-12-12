@@ -261,7 +261,7 @@ resource "google_compute_backend_service" "notifier" {
   }
 }
 
-# --- URL map (single backend, all paths) -------------------------------
+# --- URL map (notifier host and independently activated feed paths) ----
 
 resource "google_compute_url_map" "notifier" {
   count           = local.use_lb ? 1 : 0
@@ -280,6 +280,15 @@ resource "google_compute_url_map" "notifier" {
     content {
       name            = "feed-site"
       default_service = var.site_backend_service_id
+      # Website publication acknowledgment follows the actual HTML default.
+      # Permanent API/STIX paths survive a later website-default rollback.
+      dynamic "path_rule" {
+        for_each = var.reader_api_enabled ? [1] : []
+        content {
+          paths   = ["/api/v1/releases/latest", "/api/v1/snapshots/*", "/stix.json", "/stix", "/stix/*"]
+          service = var.reader_backend_service_id
+        }
+      }
     }
   }
 }
@@ -361,3 +370,14 @@ resource "google_compute_global_forwarding_rule" "site_http_redirect" {
 # required (and org policy blocks it anyway). Leaving Cloud Run with
 # default `roles/run.invoker` membership keeps the *.run.app URL closed
 # while the LB front continues to reach the service.
+
+# Expose the planned route contract for promotion/rollback verification.
+output "feed_host_routing" {
+  value = try({
+    default_service = one(google_compute_url_map.notifier[0].path_matcher).default_service
+    path_rules = [for rule in one(google_compute_url_map.notifier[0].path_matcher).path_rule : {
+      paths   = rule.paths
+      service = rule.service
+    }]
+  }, null)
+}

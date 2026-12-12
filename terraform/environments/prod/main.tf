@@ -419,8 +419,10 @@ module "monitoring" {
 module "feed_notifier" {
   source = "../../modules/feed-notifier"
 
-  site_backend_service_id = module.feed_site.backend_service_id
-  certificate_map         = var.feed_site_activate_tls ? module.feed_site.certificate_map : ""
+  site_backend_service_id   = var.feed_reader_activate_web ? module.feed_reader.backend_service_id : module.feed_site.backend_service_id
+  reader_backend_service_id = module.feed_reader.backend_service_id
+  reader_api_enabled        = var.feed_reader_activate_api && var.feed_reader_image != ""
+  certificate_map           = var.feed_site_activate_tls ? module.feed_site.certificate_map : ""
 
   project_id  = var.project_id
   region      = var.region

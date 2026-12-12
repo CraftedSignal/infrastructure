@@ -95,6 +95,12 @@ locals {
         "storage.googleapis.com" = ["google.storage.objects.get"]
       }
     }
+    "feed-reader-runtime" = {
+      identities = ["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*" # Cloud Run identity; bucket IAM restricts the approved catalog paths.
+      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
+    }
     "ti-bot-runtime" = {
       identities = ["serviceAccount:ti-bot@craftedsignal-prod.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]
