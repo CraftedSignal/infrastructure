@@ -50,3 +50,45 @@ resource "cloudflare_dns_record" "feed_site" {
   ttl                     = 300
   include_shadow_metadata = false
 }
+
+# Deploy and verify the reader before independently activating public routes.
+variable "feed_reader_image" {
+  type        = string
+  default     = ""
+  description = "Verified immutable canonical threat-bot image containing /app/feed-reader; empty disables deployment."
+}
+
+variable "feed_reader_activate_api" {
+  type        = bool
+  default     = false
+  description = "Activate permanent API/STIX routes only after the complete catalog and public reader have been verified."
+  validation {
+    condition     = !var.feed_reader_activate_api || var.feed_reader_image != ""
+    error_message = "Permanent API activation requires a verified reader image."
+  }
+}
+
+variable "feed_reader_activate_web" {
+  type        = bool
+  default     = false
+  description = "Promote the reader to website default only after a genuine rendered web snapshot is verified."
+  validation {
+    condition     = !var.feed_reader_activate_web || (var.feed_reader_activate_api && var.feed_reader_image != "")
+    error_message = "Website activation requires a verified reader image and permanent API activation."
+  }
+}
+
+module "feed_reader" {
+  source = "../../modules/feed-reader"
+
+  project_id         = var.project_id
+  region             = var.region
+  bucket_name        = module.threat_feed_storage.bucket_name
+  image              = var.feed_reader_image
+  security_policy_id = module.shared_waf.security_policy_id
+}
+
+output "feed_host_routing" {
+  description = "Actual website default and permanent API/STIX routes for promotion and rollback proof."
+  value       = module.feed_notifier.feed_host_routing
+}

@@ -85,7 +85,7 @@ run "production_perimeter_is_enforced_by_default" {
       "github-wif-downloads", "downloads-release",
       "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
       "github-wif-threat-feed-site", "threat-feed-site-publisher",
-      "github-wif-threat-feed-release", "threat-feed-release-reader",
+      "github-wif-threat-feed-release", "threat-feed-release-reader", "feed-reader-runtime",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
   }
@@ -288,5 +288,19 @@ run "static_site_runtime_has_no_storage_ingress" {
   assert {
     condition     = !contains(keys(local.vpcsc_ingress_rules), "threat-feed-site-runtime")
     error_message = "The static image serves bundled files and must not retain an unused GCS ingress path."
+  }
+}
+
+run "feed_reader_ingress_is_exact_identity_production_get_only" {
+  command = plan
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+  assert {
+    condition = try(
+      toset(local.vpcsc_ingress_rules["feed-reader-runtime"].identities) == toset(["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      toset(local.vpcsc_ingress_rules["feed-reader-runtime"].resources) == toset(["projects/589210153874"]) &&
+      local.vpcsc_ingress_rules["feed-reader-runtime"].source == "*" &&
+      toset(keys(local.vpcsc_ingress_rules["feed-reader-runtime"].operations)) == toset(["storage.googleapis.com"]) &&
+    toset(local.vpcsc_ingress_rules["feed-reader-runtime"].operations["storage.googleapis.com"]) == toset(["google.storage.objects.get"]), false)
+    error_message = "The dedicated reader can only GET storage objects in production; IAM further restricts exact heads and immutable prefixes."
   }
 }

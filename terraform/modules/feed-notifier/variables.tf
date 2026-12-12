@@ -11,6 +11,22 @@ variable "site_backend_service_id" {
   default     = ""
 }
 
+variable "reader_backend_service_id" {
+  description = "Verified immutable feed API backend, independent of the website default."
+  type        = string
+  default     = ""
+}
+
+variable "reader_api_enabled" {
+  description = "Activate permanent API/STIX routes after complete catalog and reader verification."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.reader_api_enabled || (var.reader_backend_service_id != "" && var.site_backend_service_id != "")
+    error_message = "Reader API activation requires both a reader backend and the feed website host backend."
+  }
+}
+
 variable "certificate_map" {
   description = "Optional fully qualified Certificate Manager map. Attach only after feed and notify certificates are ACTIVE."
   type        = string
