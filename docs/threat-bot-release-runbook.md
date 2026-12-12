@@ -173,7 +173,8 @@ Historical bootstrap records retain unknown historical hashes explicitly as
 unknown; they remain audit material and cannot pass the canonical deployment gate.
 
 Configuration explicitly targets `https://feed.craftedsignal.io`,
-`CraftedSignal/threat-feed`, branch `main`, author `threat-bot`, email
+`CraftedSignal/threat-feed-live`, private immutable payload bucket
+`craftedsignal-prod-threat-feed-bundles` under `objects/sha256`, branch `main`, author `threat-bot`, email
 `threat-bot@users.noreply.github.com`. Feed monitoring remains explicit. Offline
 validation uses benign notifier/Brave placeholders; it does not establish runtime
 Secret provisioning or GitHub App, notifier, provider or model availability.
