@@ -66,6 +66,35 @@ locals {
   # sqladmin, iamcredentials, monitoring, container) accept only "*"; the API
   # rejects the whole perimeter update otherwise.
   vpcsc_ingress_rules_base = {
+    "github-wif-threat-feed-site" = {
+      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"]
+      resources  = [local.vpcsc_prod]
+      source     = "*"
+      operations = { "iamcredentials.googleapis.com" = ["*"] }
+    }
+    "threat-feed-site-publisher" = {
+      identities = ["serviceAccount:threat-feed-site-publisher@craftedsignal-prod.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*"
+      operations = {
+        "storage.googleapis.com"          = ["google.storage.objects.create", "google.storage.objects.get", "google.storage.buckets.testIamPermissions"]
+        "artifactregistry.googleapis.com" = ["artifactregistry.googleapis.com/DockerRead", "artifactregistry.googleapis.com/DockerWrite"]
+      }
+    }
+    "github-wif-threat-feed-release" = {
+      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main"]
+      resources  = [local.vpcsc_prod]
+      source     = "*"
+      operations = { "iamcredentials.googleapis.com" = ["*"] }
+    }
+    "threat-feed-release-reader" = {
+      identities = ["serviceAccount:threat-feed-bundle-reader@craftedsignal-prod.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*" # Main-branch release workflow; WIF and bucket IAM narrow access.
+      operations = {
+        "storage.googleapis.com" = ["google.storage.objects.get"]
+      }
+    }
     "ti-bot-runtime" = {
       identities = ["serviceAccount:ti-bot@craftedsignal-prod.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]

@@ -748,7 +748,7 @@ Threat Bot scraped and processed input, but the publish path failed. This can le
 ### Investigation Steps
 1. Check bot logs: `kubectl logs -n ti-bot deployment/ti-bot --since=2h`
 2. Check GitHub API errors and token/App authentication.
-3. Check `CraftedSignal/threat-feed` recent commits and Actions.
+3. Check `CraftedSignal/threat-feed-live` recent commits and Actions. The original `CraftedSignal/threat-feed` is retained as a read-only history archive.
 4. If error mentions file size, inspect `output/briefs/*.json` segment sizing.
 EOT
     mime_type = "text/markdown"

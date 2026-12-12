@@ -54,7 +54,7 @@ run "unprovisioned_accounts_leave_reviewed_perimeter_unchanged" {
     condition = length({
       for title, rule in local.vpcsc_ingress_rules : title => rule
       if title != "state-audit-org-sink-writer" || var.state_audit_organization_sink_writer_identity != ""
-    }) == 27
+    }) == 31 # 27 retained paths plus four explicitly reviewed feed build/release paths.
     error_message = "No breakglass inputs must preserve the reviewed ingress paths."
   }
   assert {
@@ -81,7 +81,7 @@ run "dedicated_human_and_sink_writer_have_distinct_scoped_ingress" {
     condition = length({
       for title, rule in local.vpcsc_ingress_rules : title => rule
       if title != "state-audit-org-sink-writer" || var.state_audit_organization_sink_writer_identity != ""
-    }) == 29
+    }) == 33 # The same four feed paths plus the two recovery paths.
     error_message = "Active recovery must add exactly one human path and one sink-writer path."
   }
   assert {
