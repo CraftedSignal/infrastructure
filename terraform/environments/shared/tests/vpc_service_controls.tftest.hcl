@@ -90,32 +90,39 @@ run "production_perimeter_is_enforced_by_default" {
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
   }
   assert {
-    condition = one([
-      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
-      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
-      (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
-      toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
-      toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
-      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset([
-        "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
-        "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com",
-        "pubsub.googleapis.com", "secretmanager.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com",
-        ]) && alltrue([
-        for operation in policy.ingress_to[0].operations :
-        length(operation.method_selectors) == 1 && alltrue([
-          for selector in operation.method_selectors :
+    condition = alltrue([for configuration in [
+      google_access_context_manager_service_perimeter.craftedsignal.status[0],
+      google_access_context_manager_service_perimeter.craftedsignal.spec[0],
+      ] : one([
+        for policy in configuration.ingress_policies :
+        toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+        (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+        toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
+        toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+        toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset([
+          "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
+          "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com",
+          "pubsub.googleapis.com", "secretmanager.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com",
+          ]) && alltrue([
+          for operation in policy.ingress_to[0].operations :
           operation.service_name == "artifactregistry.googleapis.com" ? (
-            selector.method == "ArtifactRegistry.GetRepository" &&
-            (selector.permission == null || selector.permission == "")
+            length(operation.method_selectors) == 2 &&
+            anytrue([for selector in operation.method_selectors : selector.method == "ArtifactRegistry.GetRepository"]) &&
+            anytrue([for selector in operation.method_selectors : selector.permission == "artifactregistry.repositories.getIamPolicy"]) &&
+            alltrue([for selector in operation.method_selectors :
+              (selector.method == "ArtifactRegistry.GetRepository" && (selector.permission == null || selector.permission == "")) ||
+              (selector.permission == "artifactregistry.repositories.getIamPolicy" && (selector.method == null || selector.method == ""))
+            ])
             ) : (
-            selector.method == "*" &&
-            (selector.permission == null || selector.permission == "")
+            length(operation.method_selectors) == 1 && alltrue([for selector in operation.method_selectors :
+              selector.method == "*" &&
+              (selector.permission == null || selector.permission == "")
+            ])
           )
         ])
-      ])
-      if policy.title == "terraform-prod"
-    ])
-    error_message = "The existing production Terraform rule must retain its nine method operations and add only the exact supported repository metadata read method for the same identity, project and source."
+        if policy.title == "terraform-prod"
+    ])])
+    error_message = "Both perimeter configurations must preserve the production Terraform authority and nine existing operations, and allow only exact repository metadata and IAM-policy reads in the same Artifact Registry operation."
   }
   assert {
     condition = one([
