@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "classify-terraform-plan.py"
+ROOT = SCRIPT.parents[2]
 
 
 def diagnostic(summary, detail="", severity="error", **metadata):
@@ -199,6 +201,88 @@ class TerraformPlanDiagnosticsTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "Unable to classify Terraform diagnostics safely\n")
         self.assertNotIn("PRIVATE-ALLOWLIST-PATH", result.stderr)
+
+    def test_metadata_reasons_explain_unknown_without_disclosing_context(self):
+        secret = "PRIVATE_METADATA_REASON"
+        metadata = [
+            {"address": f'google_storage_bucket.{secret}'},
+            {"snippet": {"context": 'provider "google"'}},
+            {"address": f'google_{secret}.{secret}'},
+            {"address": f'google_storage_bucket.{secret}', "snippet": {"context": f'resource "google_project_iam_member" "{secret}"'}},
+            {"address": f'google_storage_bucket.{secret}', "snippet": {"context": 'provider "cloudflare"'}},
+            {},
+            {"address": [secret], "snippet": {"context": secret}},
+        ]
+        result = self.run_classifier("\n".join(diagnostic("Error 403", **item) for item in metadata))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["diagnostic_metadata_reasons"], {
+            "approved": 1, "provider_only": 1, "unapproved_type": 1,
+            "conflict": 2, "missing_or_malformed": 2,
+        })
+
+    def test_committed_google_types_are_approved_without_exposing_resource_names(self):
+        source = subprocess.check_output(['git', 'grep', '-h', '-E', '^(resource|data) "google_[^"]+"',
+                                          'HEAD', '--', 'terraform/**/*.tf'], cwd=ROOT, text=True)
+        kinds = set(re.findall(r'^(?:resource|data) "(google_[^"]+)"', source, re.MULTILINE))
+        self.assertIn("google_project", kinds)
+        self.assertIn("google_container_cluster", kinds)
+        records = [diagnostic("Error 403", address=f'{kind}.PRIVATE_RESOURCE_NAME') for kind in sorted(kinds)]
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("PRIVATE_RESOURCE_NAME", result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["diagnostic_resource_types"], {kind: 1 for kind in kinds})
+        self.assertEqual(report["diagnostic_metadata_reasons"], {"approved": len(kinds)})
+
+    def test_all_public_provisioner_permission_literals_are_hints_not_confirmed(self):
+        source = (ROOT / 'terraform/modules/security/terraform_provisioner.tf').read_text().split('resource "google_project_iam_custom_role"', 1)[0]
+        permissions = set(re.findall(r'"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+(?:/[A-Za-z0-9.]+)?)"', source))
+        self.assertIn("iam.googleapis.com/workloadIdentityPools.getAttestationRules", permissions)
+        result = self.run_classifier(diagnostic("Error 403", " ".join(sorted(permissions)) + " PRIVATE_PERMISSION_VALUE"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("PRIVATE_PERMISSION_VALUE", result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["permission_hints"], sorted(permissions))
+        self.assertEqual(report["allowlisted_permissions"], [])
+
+    def test_api_hints_are_exact_public_service_literals_including_urls(self):
+        paths = subprocess.check_output(['git', 'ls-files', 'terraform/modules/**/*.tf', 'terraform/environments/**/*.tf'], cwd=ROOT, text=True).splitlines()
+        services = set()
+        for name in paths:
+            path = Path(name)
+            if 'tests' in path.parts or path.name == 'variables.tf':
+                continue
+            for line in (ROOT / path).read_text().splitlines():
+                if not line.lstrip().startswith('#'):
+                    services.update(re.findall(r'"([a-z][a-z0-9-]*\.googleapis\.com)"', line))
+        result = self.run_classifier(diagnostic("Error 403", " ".join(f'https://{service}/v1/PRIVATE_API_PATH' for service in sorted(services))))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("PRIVATE_API_PATH", result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["api_service_hints"], sorted(services))
+
+    def test_hint_boundaries_unknowns_and_non_error_fields_are_private(self):
+        secret = "PRIVATE_HINT_VALUE"
+        permission = "iam.googleapis.com/workloadIdentityPools.getAttestationRules"
+        service = "compute.googleapis.com"
+        error = diagnostic("Error 403", f'{secret}{permission} {secret}-{permission}.{secret} {secret}-{service} {service}.{secret} {secret}.googleapis.com',
+                           snippet={"context": 'provider "google"', "code": permission + " " + service},
+                           range={"filename": permission + service}, permission=permission, service=service)
+        warning = diagnostic(permission, service, severity="warning")
+        planned = json.dumps({"type": "planned_change", "change": {"permission": permission, "service": service}})
+        result = self.run_classifier("\n".join([error, warning, planned]), stderr=permission + service)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["permission_hints"], [])
+        self.assertEqual(report["api_service_hints"], [])
+        quoted = self.run_classifier(diagnostic("Error 403", f'Permission "{permission}" denied; {permission}; https://{service}/v1/{secret}'))
+        self.assertEqual(quoted.returncode, 0, quoted.stderr)
+        self.assertNotIn(secret, quoted.stdout + quoted.stderr)
+        report = json.loads(quoted.stdout)
+        self.assertEqual(report["permission_hints"], [permission])
+        self.assertEqual(report["api_service_hints"], [service, "iam.googleapis.com"])
+        self.assertEqual(report["allowlisted_permissions"], [])
 
     def test_stderr_only_failure_and_absent_diagnostics_are_explicit(self):
         result = self.run_classifier("", "fatal: context deadline exceeded\nprivate stderr content")
