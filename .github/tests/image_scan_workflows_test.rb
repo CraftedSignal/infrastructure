@@ -4,9 +4,8 @@ require "minitest/autorun"
 require "yaml"
 
 class ImageScanWorkflowsTest < Minitest::Test
-  TRIVY_ACTION = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
-  UPLOAD_ACTION = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
-  GKE_CREDENTIALS_ACTION = "google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395"
+  TRIVY_ACTION = "aquasecurity/trivy-action"
+  GKE_CREDENTIALS_ACTION = "google-github-actions/get-gke-credentials"
   SCAN_ACTION_PATH = File.expand_path("../actions/scan-image/action.yml", __dir__)
   PUBLISH_ACTION_PATH = File.expand_path("../actions/publish-image/action.yml", __dir__)
   PUBLISH_ACTION = "./.github/actions/publish-image"
@@ -100,7 +99,7 @@ class ImageScanWorkflowsTest < Minitest::Test
     assert_equal true, action.dig("inputs", "report-name", "required")
 
     steps = action.fetch("runs").fetch("steps")
-    trivy_steps = steps.select { |step| step["uses"] == TRIVY_ACTION }
+    trivy_steps = steps.select { |step| step.fetch("uses", "").split("@", 2).first == TRIVY_ACTION }
     assert_equal 2, trivy_steps.length
 
     report = trivy_steps.fetch(0).fetch("with")
@@ -569,7 +568,7 @@ class ImageScanWorkflowsTest < Minitest::Test
       credentials = steps.find { |step| step["name"] == "Get GKE credentials" }
 
       refute_nil credentials, "expected GKE credentials step in #{workflow_path}:#{job_name}"
-      assert_equal GKE_CREDENTIALS_ACTION, credentials["uses"]
+      assert_equal GKE_CREDENTIALS_ACTION, credentials.fetch("uses").split("@", 2).first
       assert_equal cluster_name, credentials.dig("with", "cluster_name")
       assert_equal "${{ env.GKE_REGION }}", credentials.dig("with", "location")
       assert_equal "${{ secrets.GCP_PROJECT_ID_PROD }}", credentials.dig("with", "project_id")
@@ -602,7 +601,12 @@ class ImageScanWorkflowsTest < Minitest::Test
   def scan_action_policy_errors(action)
     steps = action.dig("runs", "steps") || []
     errors = []
-    errors << "scan action steps must exactly match the sealed policy" unless steps == EXPECTED_SCAN_STEPS
+    # Commit pinning is enforced once by RepositoryWorkflowSecurityTest. Here
+    # compare the action identity and scan behavior independently of upgrades.
+    behavior_steps = steps.map do |step|
+      step.key?("uses") ? step.merge("uses" => step.fetch("uses").split("@", 2).first) : step
+    end
+    errors << "scan action steps must exactly match the sealed policy" unless behavior_steps == EXPECTED_SCAN_STEPS
     errors << "scan action cannot contain run steps" if steps.any? { |step| step.key?("run") && step != EXPECTED_SCAN_STEPS.last }
     errors
   end
