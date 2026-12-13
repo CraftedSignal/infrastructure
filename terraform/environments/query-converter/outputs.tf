@@ -11,10 +11,15 @@ output "image_repository" {
 output "report_log_view" {
   value = google_logging_log_view.reports.id
 }
-output "load_balancer_ip" {
-  value = local.enabled ? google_compute_global_address.collector[0].address : null
-}
 output "cloud_run_name" {
-  description = "For the deployment-time bypass/ingress checks; no public run.app URL is exposed."
+  description = "The direct public service; application host/origin/CSRF checks reject unintended routes."
   value       = local.enabled ? google_cloud_run_v2_service.collector[0].name : null
+}
+output "domain_mapping_records" {
+  description = "Publish these records through the reviewed Terraform DNS rollout; do not proxy Cloud Run through Cloudflare."
+  value       = local.enabled ? google_cloud_run_domain_mapping.collector[0].status[0].resource_records : []
+}
+output "cloud_run_uri" {
+  description = "Platform URI remains enabled for native mapping, but its Host is rejected by the collector."
+  value       = local.enabled ? google_cloud_run_v2_service.collector[0].uri : null
 }

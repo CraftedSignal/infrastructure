@@ -56,6 +56,20 @@ updates:
     commit-message:
       prefix: "chore(tf):"
 
+  # Public converter repository/DNS and its low-cost reporting project.
+  - package-ecosystem: "terraform"
+    directories:
+      - "/terraform/environments/query-converter"
+      - "/terraform/environments/query-converter-github"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(tf):"
+
   # Dedicated runtime scanner authentication modules.
   - package-ecosystem: "terraform"
     directories:

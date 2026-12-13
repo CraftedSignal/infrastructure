@@ -1,7 +1,7 @@
 locals {
   enabled       = var.container_image != ""
-  origins       = concat(["https://craftedsignal.github.io"], var.frontend_custom_domain == "" ? [] : ["https://${var.frontend_custom_domain}"])
-  domains       = concat(["craftedsignal.github.io"], var.frontend_custom_domain == "" ? [] : [var.frontend_custom_domain])
+  origins       = ["https://convert.craftedsignal.io"]
+  domains       = ["convert.craftedsignal.io"]
   name          = "query-converter-reports"
   report_filter = "logName=\"projects/${var.project_id}/logs/query-converter-reports\""
 }
@@ -20,7 +20,7 @@ resource "google_project" "reporting" {
 }
 resource "google_project_service" "reporting" {
   for_each = toset([
-    "artifactregistry.googleapis.com", "compute.googleapis.com", "iam.googleapis.com",
+    "artifactregistry.googleapis.com", "iam.googleapis.com",
     "logging.googleapis.com", "recaptchaenterprise.googleapis.com", "run.googleapis.com",
   ])
   project            = google_project.reporting.project_id
@@ -125,8 +125,8 @@ resource "google_cloud_run_v2_service" "collector" {
   project              = google_project.reporting.project_id
   location             = var.region
   name                 = local.name
-  ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
-  default_uri_disabled = true
+  ingress              = "INGRESS_TRAFFIC_ALL"
+  default_uri_disabled = false
   invoker_iam_disabled = true
   deletion_protection  = true
 
@@ -162,6 +162,10 @@ resource "google_cloud_run_v2_service" "collector" {
       env {
         name  = "BOT_SITE_KEY"
         value = google_recaptcha_enterprise_key.reporting.name
+      }
+      env {
+        name  = "REPORT_HOST"
+        value = var.report_domain
       }
     }
   }

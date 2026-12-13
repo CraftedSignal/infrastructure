@@ -32,9 +32,32 @@ resource "github_repository" "converter" {
 }
 
 resource "github_repository_pages" "converter" {
-  repository = github_repository.converter.name
-  build_type = "workflow"
-  depends_on = [github_branch_default.main]
+  repository     = github_repository.converter.name
+  build_type     = "workflow"
+  cname          = "convert.craftedsignal.io"
+  https_enforced = var.enforce_https ? true : null
+  depends_on     = [github_branch_default.main]
+}
+
+# Claim the Pages hostname before publishing its DNS record.
+resource "cloudflare_dns_record" "frontend" {
+  zone_id    = var.cloudflare_zone_id
+  name       = "convert.craftedsignal.io"
+  type       = "CNAME"
+  content    = "craftedsignal.github.io"
+  ttl        = 300
+  proxied    = false
+  depends_on = [github_repository_pages.converter]
+}
+
+# Native Cloud Run mapping provisions the certificate without a paid LB.
+resource "cloudflare_dns_record" "reporting" {
+  zone_id = var.cloudflare_zone_id
+  name    = "query-reports.craftedsignal.io"
+  type    = "CNAME"
+  content = "ghs.googlehosted.com"
+  ttl     = 300
+  proxied = false
 }
 resource "github_repository_vulnerability_alerts" "converter" {
   repository = github_repository.converter.name

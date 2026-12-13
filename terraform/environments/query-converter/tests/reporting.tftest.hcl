@@ -1,9 +1,6 @@
 mock_provider "google" {
   override_during = plan
 }
-mock_provider "cloudflare" {
-  override_during = plan
-}
 override_resource {
   target          = google_recaptcha_enterprise_key.reporting
   override_during = plan
@@ -12,18 +9,17 @@ override_resource {
   }
 }
 variables {
-  project_id         = "craftedsignal-converter-test"
-  org_id             = "123456789012"
-  billing_account    = "ABCDEF-123456-ABCDEF"
-  cloudflare_zone_id = "test-zone"
-  report_readers     = ["group:query-reports@example.com"]
+  project_id      = "craftedsignal-converter-test"
+  org_id          = "123456789012"
+  billing_account = "ABCDEF-123456-ABCDEF"
+  report_readers  = ["group:query-reports@example.com"]
 }
 
 run "bootstrap_keeps_reporting_disabled" {
   command = plan
   assert {
-    condition     = length(google_cloud_run_v2_service.collector) == 0 && length(google_compute_global_forwarding_rule.collector) == 0 && length(google_compute_security_policy.reporting) == 0
-    error_message = "No image pin means no running endpoint or paid edge."
+    condition     = length(google_cloud_run_v2_service.collector) == 0 && length(google_cloud_run_domain_mapping.collector) == 0
+    error_message = "No image pin means no running endpoint or domain mapping."
   }
   assert {
     condition     = output.frontend.REPORT_ENDPOINT == "" && output.frontend.BOT_SITE_KEY == ""
@@ -31,30 +27,26 @@ run "bootstrap_keeps_reporting_disabled" {
   }
 }
 
-run "enabled_endpoint_is_private_behind_blocking_edge" {
+run "enabled_endpoint_uses_native_mapping_and_same_site_origin" {
   command = plan
   variables {
     container_image = "europe-west1-docker.pkg.dev/craftedsignal-converter-test/query-converter-reports/collector@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
   assert {
-    condition     = google_cloud_run_v2_service.collector[0].ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" && google_cloud_run_v2_service.collector[0].default_uri_disabled
-    error_message = "Direct run.app ingress must not bypass the WAF."
+    condition     = google_cloud_run_v2_service.collector[0].ingress == "INGRESS_TRAFFIC_ALL" && !google_cloud_run_v2_service.collector[0].default_uri_disabled
+    error_message = "Native domain mapping requires public Cloud Run ingress with the default URI enabled."
   }
   assert {
-    condition     = alltrue([for rule in google_compute_security_policy.reporting[0].rule : !rule.preview && rule.action != "redirect"])
-    error_message = "All WAF rules must be enforced; no challenge/redirect is allowed."
+    condition     = google_cloud_run_domain_mapping.collector[0].name == "query-reports.craftedsignal.io" && google_cloud_run_domain_mapping.collector[0].location == "europe-west1" && google_cloud_run_domain_mapping.collector[0].spec[0].route_name == google_cloud_run_v2_service.collector[0].name && google_cloud_run_domain_mapping.collector[0].spec[0].certificate_mode == "AUTOMATIC"
+    error_message = "Use the free native mapping and its managed certificate in the supported region."
   }
   assert {
-    condition     = length(google_compute_security_policy.reporting[0].recaptcha_options_config) == 0 && google_recaptcha_enterprise_key.reporting.web_settings[0].integration_type == "SCORE" && length(google_recaptcha_enterprise_key.reporting.waf_settings) == 0
-    error_message = "Use regular score-only server assessments, never challenge or WAF session keys."
+    condition     = google_recaptcha_enterprise_key.reporting.web_settings[0].integration_type == "SCORE" && toset(google_recaptcha_enterprise_key.reporting.web_settings[0].allowed_domains) == toset(["convert.craftedsignal.io"]) && length(google_recaptcha_enterprise_key.reporting.waf_settings) == 0
+    error_message = "Use a score-only key for the exact custom frontend domain, with no WAF challenge integration."
   }
   assert {
-    condition     = google_compute_security_policy.reporting[0].advanced_options_config[0].log_level == "NORMAL" && !google_compute_backend_service.collector[0].log_config[0].enable
-    error_message = "Access URLs and verbose body-match snippets must not be logged."
-  }
-  assert {
-    condition     = alltrue([for rule in google_compute_security_policy.reporting[0].rule : rule.rate_limit_options[0].enforce_on_key == "IP" && rule.rate_limit_options[0].exceed_action == "deny(429)" if rule.action == "throttle"])
-    error_message = "The edge rate limiter must use peer IP and deny excess traffic."
+    condition     = !contains(keys(google_project_service.reporting), "compute.googleapis.com") && one([for e in google_cloud_run_v2_service.collector[0].template[0].containers[0].env : e.value if e.name == "ALLOWED_ORIGINS"]) == "https://convert.craftedsignal.io" && one([for e in google_cloud_run_v2_service.collector[0].template[0].containers[0].env : e.value if e.name == "REPORT_HOST"]) == "query-reports.craftedsignal.io"
+    error_message = "Do not enable the paid Compute edge API, and bind the collector to the exact sibling HTTPS domains."
   }
   assert {
     condition     = google_logging_project_bucket_config.reports.retention_days == 30 && google_logging_project_exclusion.reports_default.filter == google_logging_project_sink.reports.filter

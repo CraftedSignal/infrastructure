@@ -5,9 +5,14 @@ terraform {
       source  = "integrations/github"
       version = "~> 6.0"
     }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.19"
+    }
   }
   backend "gcs" {}
 }
 provider "github" {
   owner = "CraftedSignal"
 }
+provider "cloudflare" {}

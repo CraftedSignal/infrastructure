@@ -1,13 +1,19 @@
 mock_provider "github" {
   override_during = plan
 }
+mock_provider "cloudflare" {
+  override_during = plan
+}
+variables {
+  cloudflare_zone_id = "test-zone"
+}
 # These mocks check this root's Pages and reporting resources. Organization
 # Actions inheritance is verified by a read-only live API check at deployment;
 # this root intentionally manages no repository Actions permissions resource.
 run "public_pages_inheriting_org_actions" {
   command = plan
   assert {
-    condition     = github_repository.converter.visibility == "public" && github_repository_pages.converter.build_type == "workflow"
+    condition     = github_repository.converter.visibility == "public" && github_repository_pages.converter.build_type == "workflow" && github_repository_pages.converter.cname == "convert.craftedsignal.io"
     error_message = "The converter must be a public repository with Actions-based Pages."
   }
   assert {
