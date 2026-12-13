@@ -39,6 +39,8 @@ def test_environment(destination, original):
     env['TF_IN_AUTOMATION'] = 'true'
     # Mock tests deliberately select no public control-plane IP clients.
     env['TF_VAR_authorized_networks'] = '[]'
+    env['TF_VAR_billing_account_id'] = 'ABCDEF-123456-ABCDEF'
+    env['TF_VAR_billing_budget_id'] = '00000000-0000-0000-0000-000000000001'
     return env
 
 

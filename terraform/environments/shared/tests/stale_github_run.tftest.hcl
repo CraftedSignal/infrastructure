@@ -25,3 +25,9 @@ run "reject_stale_run_on_legacy_identity" {
     error_message = "Deny the stale run and missing run IDs for this repository without blocking other repositories."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

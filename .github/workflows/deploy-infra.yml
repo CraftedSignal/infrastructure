@@ -253,6 +253,8 @@ jobs:
       TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
       TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
       TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+      TF_VAR_billing_account_id: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+      TF_VAR_billing_budget_id: ${{ vars.BILLING_BUDGET_ID }}
       TF_VAR_runtime_security_monitoring_active: ${{ vars.RUNTIME_SECURITY_MONITORING_ACTIVE == 'true' }}
       TF_VAR_infrastructure_rebuild_cutover_enabled: ${{ vars.INFRASTRUCTURE_REBUILD_CUTOVER_ENABLED == 'true' }}
       TF_VAR_enable_downloads: ${{ vars.DOWNLOADS_ENABLED == 'true' }}
@@ -1101,6 +1103,8 @@ jobs:
       TF_VAR_project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
       TF_VAR_org_id: ${{ secrets.TF_VAR_ORG_ID }}
       TF_VAR_billing_account: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+      TF_VAR_billing_account_id: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
+      TF_VAR_billing_budget_id: ${{ vars.BILLING_BUDGET_ID }}
 
     steps:
       - name: Checkout

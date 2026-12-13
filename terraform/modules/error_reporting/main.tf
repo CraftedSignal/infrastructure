@@ -120,6 +120,8 @@ resource "google_cloud_run_v2_service" "ingest" {
   # the *.run.app URL cannot bypass WAF / rate limits.
   ingress = var.domain != "" ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
 
+  custom_audiences = local.budget_notifications_enabled ? [local.budget_audience] : []
+
   template {
     service_account = google_service_account.ingest.email
 
@@ -137,6 +139,14 @@ resource "google_cloud_run_v2_service" "ingest" {
           memory = "256Mi"
         }
         cpu_idle = true
+      }
+
+      dynamic "env" {
+        for_each = local.budget_environment
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
       env {

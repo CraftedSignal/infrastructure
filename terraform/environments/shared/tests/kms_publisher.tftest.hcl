@@ -56,3 +56,9 @@ run "kms_publisher_is_repository_scoped_and_keyless" {
     error_message = "KMS publication must use a dedicated workflow-bound registry writer without Terraform administration."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

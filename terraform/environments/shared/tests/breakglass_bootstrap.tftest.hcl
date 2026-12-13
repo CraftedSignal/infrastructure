@@ -124,3 +124,9 @@ run "reject_impossible_bootstrap_date" {
   }
   expect_failures = [var.breakglass_bootstrap_expires_at]
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

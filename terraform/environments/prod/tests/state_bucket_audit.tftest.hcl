@@ -85,6 +85,7 @@ run "production_state_audit_is_locked_and_covers_access_and_changes" {
       google_logging_metric.state_bucket_security_changes,
       google_monitoring_alert_policy.state_bucket_unexpected_access,
       google_monitoring_alert_policy.state_bucket_security_changes,
+      google_monitoring_notification_channel.incident_email,
     ]
   }
 
@@ -108,9 +109,9 @@ run "production_state_audit_is_locked_and_covers_access_and_changes" {
       google_monitoring_alert_policy.state_bucket_security_changes.enabled,
       google_monitoring_alert_policy.state_bucket_unexpected_access.severity == "ERROR",
       google_monitoring_alert_policy.state_bucket_security_changes.severity == "WARNING",
-      google_monitoring_notification_channel.incident_email.labels.email_address == "help@craftedsignal.io",
-      toset(google_monitoring_alert_policy.state_bucket_unexpected_access.notification_channels) == toset(["projects/craftedsignal-prod/notificationChannels/slack-prod", "projects/craftedsignal-prod/notificationChannels/incident-email"]),
-      toset(google_monitoring_alert_policy.state_bucket_security_changes.notification_channels) == toset(["projects/craftedsignal-prod/notificationChannels/slack-prod", "projects/craftedsignal-prod/notificationChannels/incident-email"]),
+      !google_monitoring_notification_channel.incident_email.enabled,
+      toset(google_monitoring_alert_policy.state_bucket_unexpected_access.notification_channels) == toset(["projects/craftedsignal-prod/notificationChannels/slack-prod"]),
+      toset(google_monitoring_alert_policy.state_bucket_security_changes.notification_channels) == toset(["projects/craftedsignal-prod/notificationChannels/slack-prod"]),
     ])
     error_message = "Production state access and audit configuration must be retained, locked, scoped, and alerted to the production channel."
   }

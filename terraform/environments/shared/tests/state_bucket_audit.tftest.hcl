@@ -92,10 +92,10 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
       google_monitoring_alert_policy.state_bucket_security_changes.enabled,
       google_monitoring_alert_policy.state_bucket_non_terraform_access.severity == "ERROR",
       google_monitoring_alert_policy.state_bucket_security_changes.severity == "WARNING",
-      toset(google_monitoring_alert_policy.state_bucket_non_terraform_access.notification_channels) == toset([google_monitoring_notification_channel.billing_email.name]),
-      toset(google_monitoring_alert_policy.state_bucket_security_changes.notification_channels) == toset([google_monitoring_notification_channel.billing_email.name]),
+      toset(google_monitoring_alert_policy.state_bucket_non_terraform_access.notification_channels) == toset([data.google_monitoring_notification_channel.shared_alerts.name]),
+      toset(google_monitoring_alert_policy.state_bucket_security_changes.notification_channels) == toset([data.google_monitoring_notification_channel.shared_alerts.name]),
     ])
-    error_message = "Both state bucket alerts must be enabled and notify the configured billing alert channel."
+    error_message = "Both state bucket alerts must be enabled and notify the native shared Slack channel."
   }
 
   assert {
@@ -187,4 +187,10 @@ run "after_shared_migration_only_production_is_expected_on_legacy_bucket" {
     ])
     error_message = "Once shared state moves, access to the old bucket by the shared identity must alert while production migration is pending."
   }
+}
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
 }

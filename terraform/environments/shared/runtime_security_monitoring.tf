@@ -47,7 +47,7 @@ resource "google_monitoring_alert_policy" "runtime_security_failure" {
   display_name          = "Runtime security scan or private archive failed"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [google_monitoring_notification_channel.breakglass[0].name]
+  notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
   conditions {
     display_name = "A scanner run reported failure"
     condition_threshold {
@@ -75,7 +75,7 @@ resource "google_monitoring_alert_policy" "runtime_security_absent" {
   display_name          = "Runtime security scanner has not reported"
   combiner              = "OR"
   enabled               = var.runtime_security_monitoring_active
-  notification_channels = [google_monitoring_notification_channel.breakglass[0].name]
+  notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
   conditions {
     display_name = "No scanner status for 23 hours"
     condition_absent {

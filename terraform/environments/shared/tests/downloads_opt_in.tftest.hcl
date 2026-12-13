@@ -43,3 +43,9 @@ run "disabled_by_default_keeps_existing_trust_and_resources" {
     error_message = "Disabled downloads must not create resources or widen trusted identities, readers or perimeter ingress."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

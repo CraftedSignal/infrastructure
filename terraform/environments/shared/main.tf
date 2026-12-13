@@ -524,6 +524,7 @@ resource "google_project_service" "billing_budgets" {
 resource "google_monitoring_notification_channel" "billing_email" {
   project      = var.project_id
   display_name = "Billing Alerts Email"
+  enabled      = false
   type         = "email"
 
   labels = {
@@ -577,8 +578,13 @@ resource "google_billing_budget" "monthly" {
   }
 
   all_updates_rule {
+    # Native threshold/forecast fields require a real email option. Retain the
+    # established disabled channel; do not use fake recipients or remove rules.
     monitoring_notification_channels = [google_monitoring_notification_channel.billing_email.name]
-    disable_default_iam_recipients   = false
+    disable_default_iam_recipients   = true
+    enable_project_level_recipients  = false
+    pubsub_topic                     = "projects/${var.prod_project_id}/topics/billing-budget-alerts-prod"
+    schema_version                   = "1.0"
   }
 
   depends_on = [google_project_service.billing_budgets]

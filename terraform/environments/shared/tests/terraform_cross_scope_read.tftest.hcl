@@ -66,3 +66,9 @@ run "terraform_has_narrow_cross_scope_refresh_permissions" {
     error_message = "The shared Terraform identity gets only the cross-scope reads needed for refresh."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

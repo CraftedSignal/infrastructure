@@ -299,7 +299,7 @@ variable "application_encryption" {
 }
 
 variable "billing_account_id" {
-  description = "GCP billing account ID for budget alerts (empty string disables budgets)"
+  description = "Existing GCP billing account ID allowlisted by the budget Slack handler. Required for production deployment."
   type        = string
   default     = ""
 }
@@ -357,4 +357,10 @@ variable "enable_downloads" {
   description = "Enable the download gate after its GitHub Apps and private credentials are provisioned."
   type        = bool
   default     = false
+}
+
+variable "billing_budget_id" {
+  description = "UUID of the existing monthly billing budget allowlisted by the Slack handler. Configure through deployment inputs."
+  type        = string
+  default     = ""
 }

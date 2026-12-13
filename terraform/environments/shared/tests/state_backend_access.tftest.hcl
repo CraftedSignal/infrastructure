@@ -160,3 +160,9 @@ run "final_stage_removes_project_wide_storage_admin" {
     error_message = "After both roots migrate, the shared identity must retain only bucket-scoped shared state administration."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

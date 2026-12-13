@@ -112,3 +112,9 @@ run "retained_secret_containers_publish_actionable_rotation_events" {
     error_message = "Every retained shared-owned secret must use the stable 60-day schedule."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}
