@@ -195,11 +195,11 @@ jobs:
           # Service-account emails are identifiers, not secrets. Keep this
           # identity distinct from the namespaced Threat Bot deployer.
           service_account: sa-app-deploy-prod@${{ secrets.GCP_PROJECT_ID_PROD }}.iam.gserviceaccount.com
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
         with:
-          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
           install_components: beta,gke-gcloud-auth-plugin
 
       - name: Recheck current main before operation
