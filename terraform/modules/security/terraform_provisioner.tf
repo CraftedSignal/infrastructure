@@ -368,6 +368,7 @@ locals {
     "iam.googleapis.com/workloadIdentityPools.create",
     "iam.googleapis.com/workloadIdentityPools.delete",
     "iam.googleapis.com/workloadIdentityPools.get",
+    "iam.googleapis.com/workloadIdentityPools.getAttestationRules",
     "iam.googleapis.com/workloadIdentityPools.undelete",
     "iam.googleapis.com/workloadIdentityPools.update",
     "iam.googleapis.com/workloadIdentityPoolProviders.create",
