@@ -182,6 +182,13 @@ resource "google_cloud_run_v2_service" "ingest" {
     }
   }
 
+  # Serve the newly deployed image even if a historical rollback pinned traffic
+  # to an older revision. The provider otherwise preserves that computed pin.
+  traffic {
+    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+    percent = 100
+  }
+
   # Terraform owns the runtime image. Error-reporting deployment automation
   # must update the Terraform image pin before an infrastructure apply.
   # Ignore only client bookkeeping written by deployment tools.

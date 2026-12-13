@@ -58,8 +58,11 @@ handler image is the immutable v0.2.0 release. Set the production deployment's
    this budget route. Do not use targeted or manual Terraform applies.
 3. Verify deployed image/configuration, enabled subscription, publisher and push
    identity scopes, and authenticated handler readiness without generating a
-   synthetic paid event or Slack message. Until then, default IAM budget emails
-   remain enabled; the route is not yet attached to the budget.
+   synthetic paid event or Slack message. Check the actual serving revision:
+   traffic must resolve to the new handler digest with all five allowlist envs,
+   not a historical revision. A Ready service or updated template alone does not
+   establish that the new handler receives traffic. Until then, default IAM budget
+   emails remain enabled; the route is not yet attached to the budget.
 4. After readiness, the already authorized billing operator performs a narrow
    `notificationsRule`-only update: add the production topic and schema `1.0`,
    disable default IAM/project-level recipients, and retain the established real

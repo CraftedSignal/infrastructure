@@ -35,4 +35,14 @@ run "terraform_image_pin_changes_update_the_ingestor" {
     error_message = "The ingestor must plan the newly committed Terraform image pin even when an older image already exists in state."
   }
 
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.ingest.traffic) == 1 &&
+      google_cloud_run_v2_service.ingest.traffic[0].type == "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST" &&
+      google_cloud_run_v2_service.ingest.traffic[0].percent == 100 &&
+      (google_cloud_run_v2_service.ingest.traffic[0].revision == null || google_cloud_run_v2_service.ingest.traffic[0].revision == "")
+    )
+    error_message = "The updated image must receive all ingestor traffic through LATEST instead of retaining a historical revision pin."
+  }
+
 }
