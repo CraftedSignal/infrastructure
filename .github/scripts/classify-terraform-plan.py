@@ -3,8 +3,9 @@
 
 Usage: classify-terraform-plan.py --json-log FILE --stderr-log FILE --exit-code N
 Output is a JSON object containing only fixed keys/categories, counts, booleans,
-and permission identifiers from a fixed allowlist. It must not be used to print
-or upload the input files. Stderr matches are hints, not confirmed diagnostics.
+provider families and permission identifiers from fixed allowlists. It must not
+be used to print or upload the input files. Stderr matches are hints, not
+confirmed diagnostics.
 """
 
 import argparse
@@ -59,6 +60,38 @@ PERMISSION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Only recognize these implied provider families in Terraform's structured
+# address or HCL block context. Never infer one from free-form diagnostic text,
+# filenames, source code, values, or arbitrary provider-supplied metadata.
+FAMILY = r"(?P<family>google|cloudflare|kubernetes|helm)"
+IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_-]*"
+INDEX = r'\[(?:[0-9]+|"(?:[^"\\\r\n]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")\]'
+ADDRESS_FAMILY = re.compile(
+    rf"(?:module\.{IDENTIFIER}(?:{INDEX})?\.)*(?:data\.)?"
+    rf"{FAMILY}_[A-Za-z0-9_]+\.{IDENTIFIER}(?:{INDEX})?"
+)
+BLOCK_FAMILY = re.compile(
+    rf'(?:resource|data) "{FAMILY}_[A-Za-z0-9_]+" "{IDENTIFIER}"'
+)
+PROVIDER_FAMILY = re.compile(rf'provider "{FAMILY}"')
+
+
+def provider_family(diag):
+    # Metadata is optional and may be malformed. Emit only a fixed label, with
+    # one count per error; conflicting structured clues remain unknown.
+    snippet = diag.get("snippet")
+    context = snippet.get("context") if isinstance(snippet, dict) else None
+    families = set()
+    for value, patterns in ((diag.get("address"), (ADDRESS_FAMILY,)),
+                            (context, (BLOCK_FAMILY, PROVIDER_FAMILY))):
+        if not isinstance(value, str) or len(value) > 4096:
+            continue
+        for pattern in patterns:
+            match = pattern.fullmatch(value)
+            if match:
+                families.add(match["family"])
+    return families.pop() if len(families) == 1 else "unknown"
+
 
 def categories(text):
     return {name for name, pattern in PATTERNS.items() if pattern.search(text)}
@@ -76,6 +109,7 @@ def read_private(path):
 
 def classify(json_log, stderr_log, exit_code):
     counts = collections.Counter()
+    providers = collections.Counter()
     allowed = set()
     errors = malformed = unclassified = 0
     for line in json_log.splitlines():
@@ -102,6 +136,7 @@ def classify(json_log, stderr_log, exit_code):
             malformed += 1
             continue
         errors += 1
+        providers[provider_family(diag)] += 1
         text = summary + "\n" + detail
         found = categories(text)
         if not found:
@@ -117,6 +152,7 @@ def classify(json_log, stderr_log, exit_code):
         "exit_code": exit_code,
         "diagnostic_errors": errors,
         "diagnostic_categories": dict(sorted(counts.items())),
+        "diagnostic_provider_families": dict(sorted(providers.items())),
         "allowlisted_permissions": sorted(allowed),
         "unclassified_errors": unclassified,
         "malformed_lines": malformed,
