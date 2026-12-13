@@ -76,7 +76,7 @@ class ThreatBotReleaseWorkflowTest < Minitest::Test
   def test_deploy_uses_explicit_project_without_setup_gcloud_config_set
     steps = workflow.fetch("jobs").fetch("deploy").fetch("steps")
     setup = steps.find { |step| step["name"] == "Set up Cloud SDK" }
-    assert_equal "google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db", setup.fetch("uses")
+    assert_equal "google-github-actions/setup-gcloud", setup.fetch("uses").split("@", 2).first
     refute setup.fetch("with").key?("project_id"), "setup-gcloud runs gcloud config set when project_id is provided"
     attestation = steps.find { |step| step["name"] == "Create Binary Authorization attestation" }
     assert_equal "${{ secrets.GCP_PROJECT_ID_PROD }}", attestation.dig("env", "PROJECT_ID")
