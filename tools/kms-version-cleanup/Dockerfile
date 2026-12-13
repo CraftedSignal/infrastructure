@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Packages a binary cross-compiled on the host:
 #   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o kms-version-cleanup .
-FROM alpine:3.24 AS certs
+FROM alpine:3.25 AS certs
 RUN apk add --no-cache ca-certificates
 
 FROM scratch
