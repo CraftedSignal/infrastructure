@@ -1,7 +1,10 @@
 mock_provider "github" {
   override_during = plan
 }
-run "public_pages_without_cloud_identity" {
+# These mocks check this root's Pages and reporting resources. Organization
+# Actions inheritance is verified by a read-only live API check at deployment;
+# this root intentionally manages no repository Actions permissions resource.
+run "public_pages_inheriting_org_actions" {
   command = plan
   assert {
     condition     = github_repository.converter.visibility == "public" && github_repository_pages.converter.build_type == "workflow"
@@ -10,19 +13,6 @@ run "public_pages_without_cloud_identity" {
   assert {
     condition     = length(github_actions_variable.report_endpoint) == 0 && length(github_actions_variable.bot_site_key) == 0 && !output.reporting_enabled
     error_message = "GitHub rejects empty variable values; disabled reporting must create neither variable."
-  }
-  assert {
-    condition = (
-      github_actions_repository_permissions.converter.allowed_actions == "selected" &&
-      !github_actions_repository_permissions.converter.allowed_actions_config[0].github_owned_allowed &&
-      !github_actions_repository_permissions.converter.allowed_actions_config[0].verified_allowed &&
-      github_actions_repository_permissions.converter.sha_pinning_required &&
-      toset(github_actions_repository_permissions.converter.allowed_actions_config[0].patterns_allowed) == toset([
-        "actions/checkout@*", "actions/setup-node@*", "actions/setup-go@*",
-        "actions/upload-pages-artifact@*", "actions/deploy-pages@*",
-      ])
-    )
-    error_message = "Repository Actions must use the exact narrow approved list with SHA pinning and no blanket GitHub-owned admission."
   }
   assert {
     condition     = github_repository_environment_deployment_policy.pages_main.branch_pattern == "main"

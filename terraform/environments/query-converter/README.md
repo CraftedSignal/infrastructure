@@ -47,7 +47,7 @@ Sources, checked 2026-12-13:
 ## Repository and frontend configuration
 
 The separate GitHub-only root manages public visibility, Pages workflow mode, a `github-pages`
-deployment environment restricted to main, GitHub-owned Actions only, secret
+deployment environment restricted to main, inherited organization Actions policy, secret
 scanning/push protection, vulnerability alerts, and repository variables:
 
 | Variable/output | Meaning |

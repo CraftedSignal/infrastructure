@@ -18,11 +18,11 @@ terraform apply github.tfplan
 ```
 
 Apply is the final authorized provisioning step, not an authoring check. No
-billing/DNS input is required. The initial plan creates seven GitHub resources:
+billing/DNS input is required. The initial plan creates six GitHub resources:
 public repository; default branch; Pages workflow mode; vulnerability alerts;
-Actions permissions; Pages environment; and main deployment policy. The two
+Pages environment; and main deployment policy. The two
 public Actions variables are omitted until both values are nonempty because
-GitHub rejects empty variable values. The enabled plan has nine resources.
+GitHub rejects empty variable values. The enabled plan has eight resources.
 No paid cloud resources or existing prod/shared states are touched. Terraform
 auto-initializes README on main: integrate the resulting initial commit when
 pushing the app. Do not force-push over it. If the repository already exists,
@@ -37,29 +37,29 @@ review/apply the two public variable changes, then rebuild Pages. The public
 workflow has no GCP secrets or roles. Ordinary browser conversion works with
 reporting disabled.
 
-Repository Actions admit only `actions/checkout`, `actions/setup-node`,
+Repository Actions inherit the authoritative organization policy. A read-only
+live check confirmed Actions enabled in selected mode, SHA pinning required,
+and the organization allowlist inherited by this repository. That allowlist
+admits the workflow's `actions/checkout`, `actions/setup-node`,
 `actions/setup-go`, `actions/upload-pages-artifact`, and `actions/deploy-pages`.
-The patterns use `@*` to allow pinned commit references; the separate
-`sha_pinning_required = true` setting requires full commit SHA pins. Blanket
-GitHub-owned and verified-author admission are disabled to remain inside the
-organization's narrower selected-action policy.
+This root deliberately omits repository-level Actions permissions because
+GitHub rejects such an override under the organization policy. It neither
+narrows nor broadens that policy. Verify inherited admission and SHA pinning
+again with read-only API checks when the organization policy or workflow changes.
+
+The former Actions permissions resource has a Terraform `removed` block with
+`destroy = false`. If its failed creation left state, the reviewed plan only
+forgets Terraform ownership; it must not delete/reset live Actions permissions.
+If the resource was never recorded, the block is a no-op.
 
 If the organization currently disables new Pages sites, leave that failure
 pending the separate organization-policy approval. This root does not change
-organization policy. The Actions-only repair can be reviewed and applied
-without retrying Pages:
-
-```
-terraform plan -target=github_actions_repository_permissions.converter -out=actions-repair.tfplan
-terraform show -no-color actions-repair.tfplan
-terraform apply actions-repair.tfplan
-```
-
-Targeted plans include resource dependencies, so review every action and confirm
-the existing repository is unchanged before applying the saved plan. A full
-plan remains necessary after the targeted repair and Pages policy resolution.
+organization policy. Do not retry a repository Actions override or mutate
+organization settings to work around that failure. Review the full plan after
+the separately approved Pages policy resolution.
 
 Validation: `terraform fmt -check -recursive`, `terraform init -backend=false`,
 `terraform validate`, `terraform test`. Provider-mocked plans exercise resource
 configuration without calling GitHub or creating a repository. An actual
 authenticated plan and apply remain separate deployment gates.
+The mocks do not prove live organization policy or its inheritance.

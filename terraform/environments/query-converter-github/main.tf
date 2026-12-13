@@ -46,18 +46,13 @@ resource "github_branch_default" "main" {
   branch     = "main"
 }
 
-resource "github_actions_repository_permissions" "converter" {
-  repository           = github_repository.converter.name
-  enabled              = true
-  allowed_actions      = "selected"
-  sha_pinning_required = true
-  allowed_actions_config {
-    github_owned_allowed = false
-    verified_allowed     = false
-    patterns_allowed = [
-      "actions/checkout@*", "actions/setup-node@*", "actions/setup-go@*",
-      "actions/upload-pages-artifact@*", "actions/deploy-pages@*",
-    ]
+// Actions permissions and SHA pinning are inherited from the authoritative
+// organization policy. GitHub rejects a repository-level override here. If a
+// failed creation recorded state, forget ownership without a delete/reset call.
+removed {
+  from = github_actions_repository_permissions.converter
+  lifecycle {
+    destroy = false
   }
 }
 
