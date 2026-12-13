@@ -6,6 +6,10 @@ mock_provider "google" {
   mock_resource "google_service_account" {
     defaults = { email = "budget-alerts-push-prod@craftedsignal-test.iam.gserviceaccount.com" }
   }
+  override_resource {
+    target = google_project_iam_custom_role.budget_topic_configurator[0]
+    values = { id = "projects/craftedsignal-test/roles/billingBudgetTopicConfig" }
+  }
 }
 variables {
   project_id                   = "craftedsignal-test"
