@@ -8,8 +8,8 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "classify-terraform-plan.py"
 
 
-def diagnostic(summary, detail="", severity="error"):
-    return json.dumps({"type": "diagnostic", "diagnostic": {"severity": severity, "summary": summary, "detail": detail}})
+def diagnostic(summary, detail="", severity="error", **metadata):
+    return json.dumps({"type": "diagnostic", "diagnostic": {"severity": severity, "summary": summary, "detail": detail, **metadata}})
 
 
 class TerraformPlanDiagnosticsTest(unittest.TestCase):
@@ -74,6 +74,72 @@ class TerraformPlanDiagnosticsTest(unittest.TestCase):
         self.assertEqual(report["diagnostic_categories"], {
             "permission_denied": 1, "not_found": 1, "invalid_argument": 1, "rate_limit": 1,
         })
+
+    def test_structured_resource_addresses_emit_only_fixed_provider_families(self):
+        secret = "PRIVATE-RESOURCE-IDENTIFIER"
+        addresses = [
+            f'module.{secret}["{secret}"].google_artifact_registry_repository.{secret}',
+            f'data.cloudflare_zone.{secret}',
+            f'module.{secret}.kubernetes_manifest.{secret}[0]',
+            f'helm_release.{secret}',
+        ]
+        records = [diagnostic("Error 403", address=address) for address in addresses]
+        records.append(diagnostic(secret, severity="warning", address=f'google_storage_bucket.{secret}'))
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["diagnostic_provider_families"], {
+            "cloudflare": 1, "google": 1, "helm": 1, "kubernetes": 1,
+        })
+        self.assertEqual(report["diagnostic_errors"], 4)
+        self.assertEqual(report["diagnostic_categories"], {"permission_denied": 4})
+
+    def test_structured_source_context_handles_resource_data_and_provider_blocks(self):
+        secret = "PRIVATE-SOURCE-CONTENT"
+        contexts = [
+            f'resource "google_storage_bucket" "{secret}"',
+            f'data "cloudflare_zone" "{secret}"',
+            'provider "kubernetes"',
+            f'resource "helm_release" "{secret}"',
+        ]
+        records = [diagnostic("Error 403", snippet={"context": context, "code": secret,
+                   "values": [{"traversal": secret, "statement": secret}]},
+                   range={"filename": secret}) for context in contexts]
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["diagnostic_provider_families"], {
+            "cloudflare": 1, "google": 1, "helm": 1, "kubernetes": 1,
+        })
+
+    def test_unknown_absent_and_malformed_metadata_stays_unknown(self):
+        secret = "PRIVATE-UNKNOWN-METADATA"
+        metadata = [
+            {},
+            {"address": f'{secret}_resource.{secret}'},
+            {"address": [f'google_storage_bucket.{secret}']},
+            {"address": f'not an address google_storage_bucket.{secret}'},
+            {"address": 'x' * 10000 + secret},
+            {"snippet": {"context": f'provider "{secret}"', "code": secret}},
+            {"snippet": {"context": [f'resource "google_storage_bucket" "{secret}"']}},
+            {"snippet": secret, "range": {"filename": 'google_storage_bucket.' + secret}},
+            {"provider": "google", "resource_type": "google_storage_bucket"},
+        ]
+        records = [diagnostic('Error 403 google_storage_bucket.' + secret, **item) for item in metadata]
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["diagnostic_provider_families"], {"unknown": len(metadata)})
+        self.assertEqual(report["malformed_lines"], 0)
+        self.assertEqual(report["diagnostic_categories"], {"permission_denied": len(metadata)})
+
+    def test_conflicting_structured_provider_families_stays_unknown(self):
+        result = self.run_classifier(diagnostic("Error 403", address="google_storage_bucket.private",
+                                    snippet={"context": 'provider "cloudflare"'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["diagnostic_provider_families"], {"unknown": 1})
 
     def test_stderr_only_failure_and_absent_diagnostics_are_explicit(self):
         result = self.run_classifier("", "fatal: context deadline exceeded\nprivate stderr content")
