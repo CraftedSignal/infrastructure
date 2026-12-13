@@ -3,9 +3,9 @@
 
 Usage: classify-terraform-plan.py --json-log FILE --stderr-log FILE --exit-code N
 Output is a JSON object containing only fixed keys/categories, counts, booleans,
-provider families and permission identifiers from fixed allowlists. It must not
-be used to print or upload the input files. Stderr matches are hints, not
-confirmed diagnostics.
+provider families, approved resource types, and permission identifiers from
+fixed allowlists. It must not be used to print or upload the input files.
+Stderr matches are hints, not confirmed diagnostics.
 """
 
 import argparse
@@ -13,6 +13,7 @@ import collections
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 
 MAX_LOG_BYTES = 64 * 1024 * 1024
@@ -64,24 +65,25 @@ PERMISSION_PATTERN = re.compile(
 # address or HCL block context. Never infer one from free-form diagnostic text,
 # filenames, source code, values, or arbitrary provider-supplied metadata.
 FAMILY = r"(?P<family>google|cloudflare|kubernetes|helm)"
+RESOURCE_TYPE = rf"(?P<resource_type>{FAMILY}_[A-Za-z0-9_]+)"
 IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_-]*"
 INDEX = r'\[(?:[0-9]+|"(?:[^"\\\r\n]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")\]'
 ADDRESS_FAMILY = re.compile(
     rf"(?:module\.{IDENTIFIER}(?:{INDEX})?\.)*(?:data\.)?"
-    rf"{FAMILY}_[A-Za-z0-9_]+\.{IDENTIFIER}(?:{INDEX})?"
+    rf"{RESOURCE_TYPE}\.{IDENTIFIER}(?:{INDEX})?"
 )
 BLOCK_FAMILY = re.compile(
-    rf'(?:resource|data) "{FAMILY}_[A-Za-z0-9_]+" "{IDENTIFIER}"'
+    rf'(?:resource|data) "{RESOURCE_TYPE}" "{IDENTIFIER}"'
 )
 PROVIDER_FAMILY = re.compile(rf'provider "{FAMILY}"')
 
 
-def provider_family(diag):
-    # Metadata is optional and may be malformed. Emit only a fixed label, with
-    # one count per error; conflicting structured clues remain unknown.
+def structured_context(diag):
+    # Metadata is optional and may be malformed. These matches stay private;
+    # callers must reduce them to reviewed allowlist entries or fixed labels.
     snippet = diag.get("snippet")
     context = snippet.get("context") if isinstance(snippet, dict) else None
-    families = set()
+    matches = []
     for value, patterns in ((diag.get("address"), (ADDRESS_FAMILY,)),
                             (context, (BLOCK_FAMILY, PROVIDER_FAMILY))):
         if not isinstance(value, str) or len(value) > 4096:
@@ -89,8 +91,22 @@ def provider_family(diag):
         for pattern in patterns:
             match = pattern.fullmatch(value)
             if match:
-                families.add(match["family"])
+                matches.append(match.groupdict())
+    return matches
+
+
+def provider_family(context):
+    families = {match["family"] for match in context}
     return families.pop() if len(families) == 1 else "unknown"
+
+
+def resource_type(context, allowed_types):
+    kinds = {match["resource_type"] for match in context if "resource_type" in match}
+    if len(kinds) == 1 and provider_family(context) != "unknown":
+        kind = kinds.pop()
+        if kind in allowed_types:
+            return kind
+    return "unknown"
 
 
 def categories(text):
@@ -108,8 +124,13 @@ def read_private(path):
 
 
 def classify(json_log, stderr_log, exit_code):
+    # Reuse the exact reviewed public-plan type allowlist, without invoking its
+    # CLI. Load inside the caller's safe error boundary so a missing file cannot
+    # expose its path through a traceback.
+    allowed_types = frozenset(runpy.run_path(str(Path(__file__).with_name("public-plan-summary.py")))["TYPE_CATEGORY"])
     counts = collections.Counter()
     providers = collections.Counter()
+    resources = collections.Counter()
     allowed = set()
     errors = malformed = unclassified = 0
     for line in json_log.splitlines():
@@ -136,7 +157,9 @@ def classify(json_log, stderr_log, exit_code):
             malformed += 1
             continue
         errors += 1
-        providers[provider_family(diag)] += 1
+        context = structured_context(diag)
+        providers[provider_family(context)] += 1
+        resources[resource_type(context, allowed_types)] += 1
         text = summary + "\n" + detail
         found = categories(text)
         if not found:
@@ -153,6 +176,7 @@ def classify(json_log, stderr_log, exit_code):
         "diagnostic_errors": errors,
         "diagnostic_categories": dict(sorted(counts.items())),
         "diagnostic_provider_families": dict(sorted(providers.items())),
+        "diagnostic_resource_types": dict(sorted(resources.items())),
         "allowlisted_permissions": sorted(allowed),
         "unclassified_errors": unclassified,
         "malformed_lines": malformed,

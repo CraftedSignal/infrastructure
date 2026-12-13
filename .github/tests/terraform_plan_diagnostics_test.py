@@ -92,6 +92,10 @@ class TerraformPlanDiagnosticsTest(unittest.TestCase):
         self.assertEqual(report["diagnostic_provider_families"], {
             "cloudflare": 1, "google": 1, "helm": 1, "kubernetes": 1,
         })
+        self.assertEqual(report["diagnostic_resource_types"], {
+            "google_artifact_registry_repository": 1, "helm_release": 1,
+            "kubernetes_manifest": 1, "unknown": 1,
+        })
         self.assertEqual(report["diagnostic_errors"], 4)
         self.assertEqual(report["diagnostic_categories"], {"permission_denied": 4})
 
@@ -132,6 +136,7 @@ class TerraformPlanDiagnosticsTest(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["diagnostic_provider_families"], {"unknown": len(metadata)})
+        self.assertEqual(report["diagnostic_resource_types"], {"unknown": len(metadata)})
         self.assertEqual(report["malformed_lines"], 0)
         self.assertEqual(report["diagnostic_categories"], {"permission_denied": len(metadata)})
 
@@ -140,6 +145,60 @@ class TerraformPlanDiagnosticsTest(unittest.TestCase):
                                     snippet={"context": 'provider "cloudflare"'}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["diagnostic_provider_families"], {"unknown": 1})
+        self.assertEqual(json.loads(result.stdout)["diagnostic_resource_types"], {"unknown": 1})
+
+    def test_google_resource_types_are_approved_and_counted_once_per_error(self):
+        secret = "PRIVATE-GOOGLE-RESOURCE"
+        records = [
+            diagnostic("googleapi: Error 403", address=f'module.{secret}.google_project_iam_member.{secret}',
+                       snippet={"context": f'resource "google_project_iam_member" "{secret}"', "code": secret}),
+            diagnostic("googleapi: Error 403", snippet={"context": f'resource "google_monitoring_alert_policy" "{secret}"'},
+                       range={"filename": secret}),
+            diagnostic("googleapi: Error 403", address=f'data.google_storage_bucket.{secret}["{secret}"]'),
+            diagnostic("googleapi: Error 403", snippet={"context": 'provider "google"'}),
+        ]
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["diagnostic_resource_types"], {
+            "google_monitoring_alert_policy": 1, "google_project_iam_member": 1,
+            "google_storage_bucket": 1, "unknown": 1,
+        })
+        self.assertEqual(report["diagnostic_provider_families"], {"google": 4})
+        self.assertEqual(report["diagnostic_categories"], {"permission_denied": 4})
+
+    def test_unknown_and_conflicting_resource_types_cannot_escape_allowlist(self):
+        secret = "PRIVATE_RESOURCE_TYPE"
+        records = [
+            diagnostic("Error 403", address=f'google_{secret}.{secret}'),
+            diagnostic("Error 403", snippet={"context": f'resource "google_{secret}" "{secret}"'}),
+            diagnostic("Error 403", address=f'google_storage_bucket.{secret}',
+                       snippet={"context": f'resource "google_{secret}" "{secret}"'}),
+            diagnostic("Error 403", address=f'google_storage_bucket.{secret}',
+                       snippet={"context": f'resource "google_monitoring_alert_policy" "{secret}"'}),
+            diagnostic('Error 403 google_storage_bucket', resource_type="google_storage_bucket",
+                       snippet={"context": f'resource "google_storage_bucket" "{secret}" trailing {secret}'}),
+        ]
+        result = self.run_classifier("\n".join(records))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["diagnostic_resource_types"], {"unknown": len(records)})
+
+    def test_missing_approved_type_allowlist_fails_without_exposing_path(self):
+        with tempfile.TemporaryDirectory(prefix="PRIVATE-ALLOWLIST-PATH-") as tmp:
+            script = Path(tmp) / SCRIPT.name
+            script.write_bytes(SCRIPT.read_bytes())
+            log = Path(tmp) / "diagnostic.jsonl"
+            log.write_text(diagnostic("Error 403", address="google_storage_bucket.private"))
+            stderr = Path(tmp) / "diagnostic.stderr"
+            stderr.write_text("")
+            result = subprocess.run([sys.executable, str(script), "--json-log", str(log),
+                                    "--stderr-log", str(stderr), "--exit-code", "1"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Unable to classify Terraform diagnostics safely\n")
+        self.assertNotIn("PRIVATE-ALLOWLIST-PATH", result.stderr)
 
     def test_stderr_only_failure_and_absent_diagnostics_are_explicit(self):
         result = self.run_classifier("", "fatal: context deadline exceeded\nprivate stderr content")
