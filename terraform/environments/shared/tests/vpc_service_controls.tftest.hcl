@@ -78,7 +78,7 @@ run "production_perimeter_is_enforced_by_default" {
       for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies : policy.title
       ]) == toset([
       "ti-bot-runtime", "worker-vertex", "kms-version-cleanup", "feed-notifier-signjwt",
-      "human-operator", "terraform-prod", "terraform-prod-shared", "terraform-shared", "platform-release",
+      "human-operator", "terraform-prod", "terraform-prod-ar-policy-read", "terraform-prod-shared", "terraform-shared", "platform-release",
       "app-image-deploy", "gke-node-image-pull", "github-wif-platform", "github-wif-infrastructure", "cloudsql-backup-checker", "github-wif-cloudsql-backup-check",
       "runtime-security-inventory", "runtime-security-report-archive", "runtime-security-status", "github-wif-runtime-security", "github-wif-error-reporting",
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
@@ -99,6 +99,7 @@ run "production_perimeter_is_enforced_by_default" {
         (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
         toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
         toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+        length(coalesce(policy.ingress_to[0].roles, [])) == 0 &&
         toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset([
           "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
           "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com",
@@ -106,12 +107,9 @@ run "production_perimeter_is_enforced_by_default" {
           ]) && alltrue([
           for operation in policy.ingress_to[0].operations :
           operation.service_name == "artifactregistry.googleapis.com" ? (
-            length(operation.method_selectors) == 2 &&
-            anytrue([for selector in operation.method_selectors : selector.method == "ArtifactRegistry.GetRepository"]) &&
-            anytrue([for selector in operation.method_selectors : selector.permission == "artifactregistry.repositories.getIamPolicy"]) &&
+            length(operation.method_selectors) == 1 &&
             alltrue([for selector in operation.method_selectors :
-              (selector.method == "ArtifactRegistry.GetRepository" && (selector.permission == null || selector.permission == "")) ||
-              (selector.permission == "artifactregistry.repositories.getIamPolicy" && (selector.method == null || selector.method == ""))
+              selector.method == "ArtifactRegistry.GetRepository" && (selector.permission == null || selector.permission == "")
             ])
             ) : (
             length(operation.method_selectors) == 1 && alltrue([for selector in operation.method_selectors :
@@ -122,7 +120,25 @@ run "production_perimeter_is_enforced_by_default" {
         ])
         if policy.title == "terraform-prod"
     ])])
-    error_message = "Both perimeter configurations must preserve the production Terraform authority and nine existing operations, and allow only exact repository metadata and IAM-policy reads in the same Artifact Registry operation."
+    error_message = "Both perimeter configurations must preserve the production Terraform authority and nine existing operations, and allow only the supported GetRepository method in the original Artifact Registry operation."
+  }
+  assert {
+    condition = alltrue([for configuration in [
+      google_access_context_manager_service_perimeter.craftedsignal.status[0],
+      google_access_context_manager_service_perimeter.craftedsignal.spec[0],
+      ] : length([for policy in configuration.ingress_policies : policy if policy.title == "terraform-prod-ar-policy-read"]) == 1 && alltrue([
+        for policy in configuration.ingress_policies :
+        toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+        (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+        length(policy.ingress_from[0].sources) == 1 && alltrue([for source in policy.ingress_from[0].sources :
+          source.access_level == "*" && (source.resource == null || source.resource == "") && length(source.psc_endpoint) == 0
+        ]) &&
+        toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+        length(policy.ingress_to[0].roles) == 1 && toset(policy.ingress_to[0].roles) == toset(["roles/artifactregistry.viewer"]) &&
+        length(policy.ingress_to[0].operations) == 0
+        if policy.title == "terraform-prod-ar-policy-read"
+    ])])
+    error_message = "Repository IAM-policy reads require only the predefined Viewer role filter, with no operations or IAM grant and the same exact production Terraform principal, project and source in enforcement and observation."
   }
   assert {
     condition = one([
