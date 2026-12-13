@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: [prod, shared]
+        environment: [prod, shared, query-converter, query-converter-github]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -111,6 +111,10 @@ jobs:
       - name: Test shared security defaults without cloud access
         if: ${{ matrix.environment == 'shared' }}
         working-directory: terraform/environments/shared
+        run: terraform test -no-color
+      - name: Test public converter boundaries without cloud access
+        if: ${{ startsWith(matrix.environment, 'query-converter') }}
+        working-directory: terraform/environments/${{ matrix.environment }}
         run: terraform test -no-color
       # Terraform cannot mock providers that define ephemeral resources, even
       # when a test overrides their module. Preserve the real production
