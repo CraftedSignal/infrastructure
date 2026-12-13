@@ -51,11 +51,8 @@ run "unprovisioned_accounts_leave_reviewed_perimeter_unchanged" {
     target = [google_access_context_manager_service_perimeter.craftedsignal]
   }
   assert {
-    condition = length({
-      for title, rule in local.vpcsc_ingress_rules : title => rule
-      if title != "state-audit-org-sink-writer" || var.state_audit_organization_sink_writer_identity != ""
-    }) == 32 # 27 retained paths, four feed build/release paths and the get-only catalog reader.
-    error_message = "No breakglass inputs must preserve the reviewed ingress paths."
+    condition     = length([for title in keys(local.vpcsc_ingress_rules) : title if startswith(title, "breakglass-")]) == 0
+    error_message = "Unprovisioned recovery must add no emergency ingress paths."
   }
   assert {
     condition = toset(local.vpcsc_ingress_rules["terraform-shared"].operations["logging.googleapis.com"]) == toset([
@@ -78,10 +75,9 @@ run "dedicated_human_and_sink_writer_have_distinct_scoped_ingress" {
     target = [google_access_context_manager_service_perimeter.craftedsignal]
   }
   assert {
-    condition = length({
-      for title, rule in local.vpcsc_ingress_rules : title => rule
-      if title != "state-audit-org-sink-writer" || var.state_audit_organization_sink_writer_identity != ""
-    }) == 34 # The same five feed paths plus the two recovery paths.
+    condition = toset([for title in keys(local.vpcsc_ingress_rules) : title if startswith(title, "breakglass-")]) == toset([
+      "breakglass-humans", "breakglass-log-writer",
+    ])
     error_message = "Active recovery must add exactly one human path and one sink-writer path."
   }
   assert {

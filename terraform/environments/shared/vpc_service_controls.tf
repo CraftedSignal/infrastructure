@@ -65,7 +65,7 @@ locals {
   # Services that list no supportedMethods (aiplatform, cloudkms, secretmanager,
   # sqladmin, iamcredentials, monitoring, container) accept only "*"; the API
   # rejects the whole perimeter update otherwise.
-  # Optional permission_operations use IAM permissions instead of method names.
+  # Role-filter rules use roles instead of per-service operations.
   vpcsc_ingress_rules_base = {
     "github-wif-threat-feed-site" = {
       identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"]
@@ -173,9 +173,15 @@ locals {
         }, {
         "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository"]
       })
-      permission_operations = {
-        "artifactregistry.googleapis.com" = ["artifactregistry.repositories.getIamPolicy"]
-      }
+    }
+    # GetIamPolicy has no supported method/permission selector. Viewer is a
+    # supported read-only role filter; it does not grant the service account IAM.
+    "terraform-prod-ar-policy-read" = {
+      identities = ["serviceAccount:sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*"
+      operations = {}
+      roles      = ["roles/artifactregistry.viewer"]
     }
     # Terraform state (craftedsignal-tfstate) and image digests live in shared.
     "terraform-prod-shared" = {
@@ -475,6 +481,7 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
         ingress_to {
           resources = ingress_policies.value.resources
+          roles     = try(ingress_policies.value.roles, null)
 
           dynamic "operations" {
             for_each = ingress_policies.value.operations
@@ -487,13 +494,6 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
                 content {
                   method = method_selectors.value
-                }
-              }
-              dynamic "method_selectors" {
-                for_each = try(ingress_policies.value.permission_operations[operations.key], [])
-
-                content {
-                  permission = method_selectors.value
                 }
               }
             }
@@ -561,6 +561,7 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
           ingress_to {
             resources = ingress_policies.value.resources
+            roles     = try(ingress_policies.value.roles, null)
 
             dynamic "operations" {
               for_each = ingress_policies.value.operations
@@ -573,13 +574,6 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
                   content {
                     method = method_selectors.value
-                  }
-                }
-                dynamic "method_selectors" {
-                  for_each = try(ingress_policies.value.permission_operations[operations.key], [])
-
-                  content {
-                    permission = method_selectors.value
                   }
                 }
               }
