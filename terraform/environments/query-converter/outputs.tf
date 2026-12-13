@@ -11,6 +11,10 @@ output "image_repository" {
 output "report_log_view" {
   value = google_logging_log_view.reports.id
 }
+output "report_bucket" {
+  description = "Private raw report bucket; the collector can only create objects."
+  value       = google_storage_bucket.reports.name
+}
 output "cloud_run_name" {
   description = "The direct public service; application host/origin/CSRF checks reject unintended routes."
   value       = local.enabled ? google_cloud_run_v2_service.collector[0].name : null

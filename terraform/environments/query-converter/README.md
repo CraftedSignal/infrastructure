@@ -1,6 +1,7 @@
 # Query converter reporting
 
-This isolated Terraform root creates the reporting project, private 30-day logs,
+This isolated Terraform root creates the reporting project, private raw report
+objects, private 30-day metadata logs,
 regular Enterprise SCORE key, registry, direct Cloud Run service and native
 mapping for `query-reports.craftedsignal.io`. The frontend is
 `https://convert.craftedsignal.io`. The user explicitly excluded WAF cost:
@@ -9,7 +10,8 @@ provisioned. Existing application/shared state and private GitHub federation
 remain unchanged. The separate GitHub root owns repository/Pages configuration;
 the GitHub/DNS root owns both public DNS records.
 
-An empty `container_image` bootstraps the project/registry/identities/logs/key;
+An empty `container_image` bootstraps the project/registry/identities/object
+bucket/metadata logs/key;
 a digest enables Cloud Run and native domain mapping. The mock plans cover
 bootstrap, enabled service and rejection of mutable image tags. Mocks do not
 prove live org-policy admission, ownership, certificates or delivery.
@@ -26,11 +28,12 @@ alongside the runtime resources, restoring inherited ingress restrictions.
 See the [Cloud Run ingress constraint](https://docs.cloud.google.com/organization-policy/reference/org-policy-constraints)
 and [Terraform policy resource](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/org_policy_policy).
 
-Current mock plans create 18 resources for bootstrap and 21 for enabled
-reporting (including one explicit report-reader grant). A previously applied
-17-resource bootstrap should plan four new resources: policy API enablement,
-the project ingress override, service and domain mapping. The authenticated
-plan remains the authority for actual state; inspect every action before apply.
+Current mock plans create 22 resources for bootstrap and 25 for enabled
+reporting, with one explicit reader receiving both log-view and object-view
+access. This storage change adds the Storage API, one bucket, the collector's
+object-creator grant and one object-viewer grant per configured reader; the
+service gains REPORT_BUCKET. The authenticated plan remains the authority for
+actual state; inspect every action before apply.
 
 ## Native mapping and cost
 
@@ -38,7 +41,7 @@ plan remains the authority for actual state; inspect every action before apply.
 its HTTPS certificate; publish `domain_mapping_records` through Terraform DNS,
 without a CDN proxy. The deployer must verify `craftedsignal.io` ownership in
 Search Console. This root creates none of the forwarding-rule/LB/IP/Armor fixed
-charges. Cloud Run, Artifact Registry, Logging and assessments retain usage
+charges. Cloud Run, Artifact Registry, Cloud Storage, Logging and assessments retain usage
 charges outside their current free tiers; scale-to-zero does not guarantee a
 zero bill.
 
@@ -95,8 +98,10 @@ request/runtime allowances. Counters reset on restart and rollout revisions can
 overlap. These are bounded process controls, not a distributed quota/DDoS claim.
 
 POST has the exact 10-key schema, affirmative consent/completed, typed
-error/unsupported status, lowercase UUID requestId, <=16KiB UTF-8 query and
-<=128KiB wire JSON. Diagnostics<=16, message<=1024bytes, code1..96 ASCII
+error/unsupported status, lowercase UUID requestId, and a 1 MiB UTF-8 report
+query cap. The collector separately bounds the wire envelope. Local conversion
+uses the native parser caps: 1 MiB for EQL/Sigma and 128 KiB for the other four
+languages. Diagnostics<=16, message<=1024bytes, code1..96 ASCII
 letters/digits/underscore/dot/hyphen, positions0..16384; versions1..6 language
 keys, values1..128bytes. Unknown/case-aliased/duplicate keys, compressed bodies,
 invalid UTF-8, unknown routes, URL queries and oversized input fail. The engine's
@@ -108,13 +113,39 @@ current result eligibility and preview freshness.
 Server identity/time/SHA256 fingerprint are assigned locally. Dedupe stores only
 fingerprints in a ten-minute cache capped at 1,024 entries; full in-flight capacity
 denies. State is process-local, not exactly-once. No automatic retries exist.
-Accepted reports use structured Cloud Logging in one regional 30-day bucket.
-_Default excludes the raw report log and Cloud Run access/request logs; the app
-has no request logger and returns constant errors without payloads. Explicit
-report_readers receive view access. Project/org administrators retain platform
-powers: inspect inherited IAM and ancestor sinks before deployment; this root
+Full reports go to the regional STANDARD bucket named PROJECT_ID-reports,
+passed to Cloud Run as REPORT_BUCKET and exported as report_bucket. Uniform
+bucket access and enforced public access prevention are mandatory. The
+collector receives only bucket-scoped roles/storage.objectCreator: it cannot
+read, list, delete or overwrite report objects. Only explicit report_readers
+receive roles/storage.objectViewer, alongside their existing private log view.
+No project-wide storage role, public grant or additional reader is added.
+The collector cannot be configured as a report_reader to bypass create-only IAM.
+Object names and log pointers must use opaque server IDs, never query text.
+
+The object bucket is unversioned, force_destroy=false, and has exactly one
+Delete lifecycle rule at age 30 days. soft_delete_policy explicitly sets
+retention_duration_seconds=0 so the default seven-day recovery retention does
+not extend raw report retention. Lifecycle deletion is asynchronous: objects
+become eligible at age 30, which is not an exact wall-clock erasure guarantee.
+Nonempty buckets cannot be force-destroyed through this configuration. Any
+inherited policy preventing these settings must be resolved explicitly rather
+than silently weakening privacy or retention.
+
+Cloud Logging entries have a 256 KiB size limit. Runtime metadata entries must
+therefore remain small and contain only report metadata plus the private GCS
+object pointer, with no raw query/diagnostic payload. The existing regional
+30-day log bucket/sink remains; _Default excludes this metadata log and Cloud
+Run access/request logs. The app has no request logger and returns constant
+errors without payloads. Project/org administrators retain platform powers:
+inspect inherited IAM and ancestor sinks before deployment, since this root
 cannot stop ancestor exports. No public raw reports, Error Reporting, analytics
 or report-to-issue automation is provisioned.
+
+Storage configuration references:
+[provider bucket and soft-delete settings](https://registry.terraform.io/providers/hashicorp/google/8.12.0/docs/resources/storage_bucket),
+[object lifecycle processing](https://docs.cloud.google.com/storage/docs/lifecycle),
+[object creator/viewer roles](https://docs.cloud.google.com/storage/docs/access-control/iam-roles).
 
 ## Deployment gates
 
@@ -135,7 +166,11 @@ or report-to-issue automation is provisioned.
 4. Review the enabled plan and no-paid-edge checker, then apply only the saved
    approved plan. Publish domain_mapping_records via reviewed Terraform DNS;
    wait for native mapping/certificate readiness.
-5. Probe exact-origin credentialed GET-CSRF/cookie attributes, missing/bad CSRF,
+5. Verify the raw object bucket is private, unversioned, has soft-delete
+   retention 0 and age-30 Delete lifecycle, with only the intended bucket IAM
+   grants. Confirm REPORT_BUCKET and the runtime image agree on object writes
+   plus small metadata-only log pointers, including reports above 256 KiB.
+   Probe exact-origin credentialed GET-CSRF/cookie attributes, missing/bad CSRF,
    foreign origins, run.app Host, score failure, bounds, dedupe and restricted
    logs with synthetic reports. Run `python3 tools/query-converter/verify_edge.py --endpoint https://query-reports.craftedsignal.io/v1/reports --run-url SERVICE_RUN_APP_URL` from the infrastructure root. This probe sends no query or bot token.
 6. After live verification, copy frontend.REPORT_ENDPOINT/BOT_SITE_KEY into the
