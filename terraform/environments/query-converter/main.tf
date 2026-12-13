@@ -133,7 +133,7 @@ resource "google_cloud_run_v2_service" "collector" {
   template {
     service_account                  = google_service_account.collector.email
     timeout                          = "15s"
-    max_instance_request_concurrency = 8
+    max_instance_request_concurrency = 1
     scaling {
       min_instance_count = 0
       max_instance_count = 1

@@ -50,6 +50,15 @@ def main():
         assert not any(change["change"]["after"]["role"].startswith("roles/storage.")
                        for change in changes if change["type"] == "google_project_iam_member"), "No project-wide storage roles"
         for change in changes:
+            if change["type"] != "google_cloud_run_v2_service":
+                continue
+            template = change["change"]["after"]["template"][0]
+            assert template["max_instance_request_concurrency"] == 1, "One native parse per instance"
+            assert template["scaling"][0]["min_instance_count"] == 0
+            assert template["scaling"][0]["max_instance_count"] == 1
+            assert template["timeout"] == "15s"
+            assert template["containers"][0]["resources"][0]["limits"] == {"cpu": "1", "memory": "256Mi"}
+        for change in changes:
             if change["type"] != "google_org_policy_policy":
                 continue
             policy = change["change"]["after"]

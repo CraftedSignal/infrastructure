@@ -92,7 +92,10 @@ requests contain no query. Public CI receives no GCP identity or secrets.
 ## Bounds and private storage
 
 GET-CSRF and attempted POST work share a 30/minute constant-memory counter per
-process. Cloud Run scales to zero, maximum 1 instance per revision, concurrency 8.
+process. Cloud Run scales to zero, maximum 1 instance per revision, concurrency 1.
+Only one bounded native parse runs per instance, avoiding multiplied source,
+6 MiB wire-envelope decode and parser allocations within its 256 MiB budget.
+The service retains 1 CPU and a 15-second timeout.
 There is no network WAF/edge throttle; incoming traffic can consume platform
 request/runtime allowances. Counters reset on restart and rollout revisions can
 overlap. These are bounded process controls, not a distributed quota/DDoS claim.

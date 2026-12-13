@@ -107,8 +107,15 @@ run "enabled_endpoint_uses_native_mapping_and_same_site_origin" {
     error_message = "Only the collector may create raw report objects; explicit report_readers may view them, and REPORT_BUCKET must use this private bucket."
   }
   assert {
-    condition     = google_cloud_run_v2_service.collector[0].template[0].scaling[0].max_instance_count == 1 && google_cloud_run_v2_service.collector[0].template[0].containers[0].image == var.container_image
-    error_message = "Terraform owns the immutable image pin and bounded instance count."
+    condition = (
+      google_cloud_run_v2_service.collector[0].template[0].max_instance_request_concurrency == 1 &&
+      google_cloud_run_v2_service.collector[0].template[0].scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.collector[0].template[0].scaling[0].max_instance_count == 1 &&
+      google_cloud_run_v2_service.collector[0].template[0].timeout == "15s" &&
+      google_cloud_run_v2_service.collector[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "1", memory = "256Mi" }) &&
+      google_cloud_run_v2_service.collector[0].template[0].containers[0].image == var.container_image
+    )
+    error_message = "Keep one bounded report parse per 1 CPU/256 MiB instance, scale zero-to-one, a 15-second timeout and the immutable image pin."
   }
   assert {
     condition     = output.frontend.REPORT_ENDPOINT == "https://query-reports.craftedsignal.io/v1/reports" && output.frontend.BOT_SITE_KEY == "score-only-site-key"
