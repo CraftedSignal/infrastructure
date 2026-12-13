@@ -188,7 +188,7 @@ run "github_oidc_accepts_only_allowed_repository_main_refs" {
     condition = alltrue([
       strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "assertion.repository_owner_id == '217312886' && assertion.ref == 'refs/heads/main'"),
       strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "(assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1155322151' && assertion.repository_visibility == 'private')"),
-      strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "(assertion.repository == 'CraftedSignal/error-reporting' && assertion.repository_id == '1314699464' && assertion.repository_visibility == 'private')"),
+      strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "(assertion.repository == 'CraftedSignal/error-reporting' && assertion.repository_id == '1314699464' && assertion.repository_owner_id == '217312886' && assertion.repository_visibility == 'public' && assertion.workflow_ref == 'CraftedSignal/error-reporting/.github/workflows/release.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch')"),
       strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "(assertion.repository == 'CraftedSignal/platform' && assertion.repository_id == '1125331223' && assertion.repository_visibility == 'private')"),
     ])
     error_message = "Federation requires the trusted main ref, immutable organization ID, paired repository name/ID, and the appropriate visibility and events."
@@ -282,10 +282,10 @@ run "rebuilt_repository_cutover_preserves_exact_private_name_id_pairs" {
     condition = google_iam_workload_identity_pool_provider.github.attribute_condition == join(" && ", [
       "assertion.repository_owner_id == '217312886'",
       "assertion.ref == 'refs/heads/main'",
-      "((assertion.repository == 'CraftedSignal/error-reporting' && assertion.repository_id == '1314699464' && assertion.repository_visibility == 'private') || (assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1155322151' && assertion.repository_visibility == 'private') || (assertion.repository == 'CraftedSignal/platform' && assertion.repository_id == '1125331223' && assertion.repository_visibility == 'private') || (assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1477651392' && assertion.repository_visibility == 'private' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')))",
+      "((assertion.repository == 'CraftedSignal/error-reporting' && assertion.repository_id == '1314699464' && assertion.repository_owner_id == '217312886' && assertion.repository_visibility == 'public' && assertion.workflow_ref == 'CraftedSignal/error-reporting/.github/workflows/release.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch') || (assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1155322151' && assertion.repository_visibility == 'private') || (assertion.repository == 'CraftedSignal/platform' && assertion.repository_id == '1125331223' && assertion.repository_visibility == 'private') || (assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1477651392' && assertion.repository_visibility == 'private' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')))",
       "(assertion.repository_id != '1477651392' || (attribute.run_id != 'missing' && attribute.run_id != '46638290725'))",
     ])
-    error_message = "Cutover must admit only the exact old and new private identities and preserve the new workflow event restriction."
+    error_message = "Cutover must preserve the exact private infrastructure identities, the canonical public release workflow, and the new infrastructure event restriction."
   }
 }
 
