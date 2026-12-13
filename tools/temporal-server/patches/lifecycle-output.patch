@@ -1,0 +1,23 @@
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -240,7 +240,8 @@
+ 				if err != nil {
+ 					return cli.Exit(fmt.Sprintf("Unable to start server. Error: %v", err), 1)
+ 				}
+-				return cli.Exit("All services are stopped.", 0)
++				_, _ = fmt.Fprintln(c.App.Writer, "All services are stopped.")
++				return nil
+ 			},
+ 		},
+ 	}
+--- a/common/config/loader.go
++++ b/common/config/loader.go
+@@ -236,7 +236,7 @@
+ 		return data, nil
+ 	}
+ 
+-	stdlog.Printf("Processing config file as template; filename=%v\n", filename)
++	stdlog.New(os.Stdout, "", stdlog.LstdFlags).Printf("Processing config file as template; filename=%v\n", filename)
+ 	tpl, err := template.New(filename).Funcs(sprig.FuncMap()).Parse(string(data))
+ 	if err != nil {
+ 		return nil, err

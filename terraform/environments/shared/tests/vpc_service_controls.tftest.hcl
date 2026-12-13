@@ -84,8 +84,60 @@ run "production_perimeter_is_enforced_by_default" {
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
       "github-wif-downloads", "downloads-release",
       "application-deployment", "bot-deployment", "bot-deployment-images", "ti-publisher",
+      "github-wif-threat-feed-site", "threat-feed-site-publisher",
+      "github-wif-threat-feed-release", "threat-feed-release-reader", "feed-reader-runtime",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+      toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset([
+        "artifactregistry.googleapis.com", "cloudkms.googleapis.com", "container.googleapis.com",
+        "iamcredentials.googleapis.com", "logging.googleapis.com", "monitoring.googleapis.com",
+        "pubsub.googleapis.com", "secretmanager.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com",
+        ]) && alltrue([
+        for operation in policy.ingress_to[0].operations :
+        length(operation.method_selectors) == 1 && alltrue([
+          for selector in operation.method_selectors :
+          operation.service_name == "artifactregistry.googleapis.com" ? (
+            selector.method == "ArtifactRegistry.GetRepository" &&
+            (selector.permission == null || selector.permission == "")
+            ) : (
+            selector.method == "*" &&
+            (selector.permission == null || selector.permission == "")
+          )
+        ])
+      ])
+      if policy.title == "terraform-prod"
+    ])
+    error_message = "The existing production Terraform rule must retain its nine method operations and add only the exact supported repository metadata read method for the same identity, project and source."
+  }
+  assert {
+    condition = one([
+      for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies :
+      toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-terraform-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+      toset([for operation in policy.ingress_to[0].operations : operation.service_name]) == toset(["artifactregistry.googleapis.com", "storage.googleapis.com"]) &&
+      alltrue([
+        for operation in policy.ingress_to[0].operations :
+        toset([for selector in operation.method_selectors : selector.method]) == (
+          operation.service_name == "artifactregistry.googleapis.com" ? toset(["artifactregistry.googleapis.com/DockerRead"]) : toset([
+            "google.storage.buckets.get", "google.storage.buckets.testIamPermissions",
+            "google.storage.objects.create", "google.storage.objects.delete", "google.storage.objects.get",
+            "google.storage.objects.list", "google.storage.objects.update",
+          ])
+          ) && alltrue([
+            for selector in operation.method_selectors : selector.permission == null || selector.permission == ""
+        ])
+      ])
+      if policy.title == "terraform-prod-shared"
+    ])
+    error_message = "Production repository metadata refresh must preserve the separate shared image-read and Terraform state methods."
   }
   assert {
     condition = one([
@@ -277,5 +329,28 @@ run "repository_cutover_keeps_only_exact_wif_subjects" {
       if policy.title == "github-wif-runtime-security"
     ])
     error_message = "Scanner ingress must use only the old legacy and two exact immutable subjects, including rollback."
+  }
+}
+
+run "static_site_runtime_has_no_storage_ingress" {
+  command = plan
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+  assert {
+    condition     = !contains(keys(local.vpcsc_ingress_rules), "threat-feed-site-runtime")
+    error_message = "The static image serves bundled files and must not retain an unused GCS ingress path."
+  }
+}
+
+run "feed_reader_ingress_is_exact_identity_production_get_only" {
+  command = plan
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+  assert {
+    condition = try(
+      toset(local.vpcsc_ingress_rules["feed-reader-runtime"].identities) == toset(["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+      toset(local.vpcsc_ingress_rules["feed-reader-runtime"].resources) == toset(["projects/589210153874"]) &&
+      local.vpcsc_ingress_rules["feed-reader-runtime"].source == "*" &&
+      toset(keys(local.vpcsc_ingress_rules["feed-reader-runtime"].operations)) == toset(["storage.googleapis.com"]) &&
+    toset(local.vpcsc_ingress_rules["feed-reader-runtime"].operations["storage.googleapis.com"]) == toset(["google.storage.objects.get"]), false)
+    error_message = "The dedicated reader can only GET storage objects in production; IAM further restricts exact heads and immutable prefixes."
   }
 }

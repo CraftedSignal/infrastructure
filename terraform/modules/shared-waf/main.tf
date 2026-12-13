@@ -1,8 +1,10 @@
 locals {
+  static_site_host       = "request.headers['host'] == '${var.static_site_domain}'"
   app_host               = "request.headers['host'] == '${var.app_domain}'"
   feed_host              = "request.headers['host'] == '${var.feed_domain}'"
   reporting_host         = "request.headers['host'] == '${var.reporting_domain}'"
   downloads_host         = "request.headers['host'] == '${var.downloads_domain}'"
+  allowed_service_hosts  = concat([local.app_host, local.feed_host, local.reporting_host], var.enable_downloads ? [local.downloads_host] : [], var.static_site_domain != "" ? [local.static_site_host] : [])
   feed_public            = "!(request.method == 'POST' && (request.path == '/dispatch' || request.path == '/flush-pending'))"
   reporting_allowed_path = "request.path.matches('^/(?:healthz|logs)$')"
   feed_allowed_path      = "request.path.matches('^/(?:healthz|subscribe|verify|unsubscribe|dispatch|flush-pending)$')"
@@ -408,13 +410,30 @@ resource "google_compute_security_policy" "shared" {
     }
   }
 
+  # Production has one advanced-rule slot remaining; the static backend
+  # exposes its complete path tree but never accepts write methods.
+  dynamic "rule" {
+    for_each = var.static_site_domain != "" ? [1] : []
+    content {
+      action      = "deny(403)"
+      priority    = 1220
+      preview     = false
+      description = "Static feed site accepts only GET and HEAD"
+      match {
+        expr {
+          expression = "${local.static_site_host} && !(request.method == 'GET' || request.method == 'HEAD')"
+        }
+      }
+    }
+  }
+
   rule {
     action      = "deny(403)"
     priority    = 10000
     description = "Block unknown hosts and direct-IP requests"
     match {
       expr {
-        expression = var.enable_downloads ? "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host} || ${local.downloads_host})" : "!(${local.app_host} || ${local.feed_host} || ${local.reporting_host})"
+        expression = "!(${join(" || ", local.allowed_service_hosts)})"
       }
     }
   }

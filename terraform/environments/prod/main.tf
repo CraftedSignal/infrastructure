@@ -127,16 +127,17 @@ module "networking" {
 module "security" {
   source = "../../modules/security"
 
-  project_id                     = var.project_id
-  project_number                 = data.google_project.current.number
-  region                         = var.region
-  environment                    = local.environment
-  workload_identity_pool_name    = var.workload_identity_pool_name
-  public_identity_prepared       = var.public_identity_prepared
-  github_repo                    = var.github_repo
-  enable_downloads               = var.enable_downloads
-  enable_access_approval         = true
-  access_approval_approver_email = var.human_operator_email
+  project_id                       = var.project_id
+  project_number                   = data.google_project.current.number
+  region                           = var.region
+  environment                      = local.environment
+  workload_identity_pool_name      = var.workload_identity_pool_name
+  public_identity_prepared         = var.public_identity_prepared
+  github_repo                      = var.github_repo
+  enable_downloads                 = var.enable_downloads
+  terraform_feed_resources_enabled = true
+  enable_access_approval           = true
+  access_approval_approver_email   = var.human_operator_email
   # The separate organization billing-domain exception does not grant that
   # domain access to production IAM. Preserve production's narrower boundary.
   allowed_policy_member_domains         = var.allowed_policy_member_domains
@@ -304,14 +305,15 @@ module "platform" {
 module "shared_waf" {
   source = "../../modules/shared-waf"
 
-  project_id       = var.project_id
-  environment      = local.environment
-  app_domain       = var.app_domain
-  feed_domain      = var.feed_notifier_domain
-  feed_site_origin = var.feed_notifier_site_origin
-  reporting_domain = "reporting.craftedsignal.io"
-  downloads_domain = var.downloads_domain
-  enable_downloads = var.enable_downloads
+  project_id         = var.project_id
+  environment        = local.environment
+  app_domain         = var.app_domain
+  feed_domain        = var.feed_notifier_domain
+  feed_site_origin   = var.feed_notifier_site_origin
+  static_site_domain = "feed.craftedsignal.io"
+  reporting_domain   = "reporting.craftedsignal.io"
+  downloads_domain   = var.downloads_domain
+  enable_downloads   = var.enable_downloads
 
   app_recaptcha_score_threshold     = 0.3
   feed_recaptcha_score_threshold    = 0.5
@@ -417,12 +419,17 @@ module "monitoring" {
 module "feed_notifier" {
   source = "../../modules/feed-notifier"
 
+  site_backend_service_id   = var.feed_reader_activate_web ? module.feed_reader.backend_service_id : module.feed_site.backend_service_id
+  reader_backend_service_id = module.feed_reader.backend_service_id
+  reader_api_enabled        = var.feed_reader_activate_api && var.feed_reader_image != ""
+  certificate_map           = var.feed_site_activate_tls ? module.feed_site.certificate_map : ""
+
   project_id  = var.project_id
   region      = var.region
   environment = local.environment
 
-  # Source: CraftedSignal/ti-bot@ef4fd1142939fcfb66e359013b547c5e02a11bbc (Go 1.27.4).
-  image             = "${var.region}-docker.pkg.dev/${var.shared_project_id}/craftedsignal/feed-notifier@sha256:9963a89c8907420795046fe30581522c9133320b190a2cff59ee0ab196c879b5"
+  # Source: CraftedSignal/ti-bot@8e5ce59857ce22dc8e62c90f48f66f7144423ced (Go 1.27.5).
+  image             = "${var.region}-docker.pkg.dev/${var.shared_project_id}/craftedsignal/feed-notifier@sha256:f57052dec50d85cc41f8c4d951bf0181b60432611baecd0f3ecc12add899f467"
   create_firestore  = var.feed_notifier_create_firestore
   smtp_from         = "CraftedSignal Threat Feed <noreply@craftedsignal.io>"
   site_origin       = var.feed_notifier_site_origin
@@ -1004,9 +1011,10 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
       }
     }
     policy_types = ["Ingress", "Egress"]
-    # Ingress names resolve locally. Cilium skips egress names when the same
-    # name maps to different component ports, so use exact numeric destinations.
-    # No HTTP, metrics, SQL or arbitrary same-namespace ports are opened.
+    # Membership exists on every server. RPC ingress is scoped separately to
+    # components that declare it, avoiding unresolved named ports on workers.
+    # Cilium skips egress names shared by different component port numbers, so
+    # keep exact numeric destinations. No HTTP, metrics or SQL ports are opened.
     ingress {
       from {
         pod_selector {
@@ -1020,10 +1028,6 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
             values   = ["frontend", "history", "matching", "worker"]
           }
         }
-      }
-      ports {
-        protocol = "TCP"
-        port     = "rpc"
       }
       ports {
         protocol = "TCP"
@@ -1100,6 +1104,50 @@ resource "kubernetes_network_policy_v1" "temporal_allow_internal" {
       ports {
         protocol = "TCP"
         port     = "6939"
+      }
+    }
+  }
+
+  # Install the replacement RPC grant before removing it from this policy.
+  depends_on = [kubernetes_network_policy_v1.temporal_allow_rpc]
+}
+
+resource "kubernetes_network_policy_v1" "temporal_allow_rpc" {
+  metadata {
+    name      = "allow-temporal-rpc"
+    namespace = kubernetes_namespace_v1.temporal.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/name"     = "temporal"
+        "app.kubernetes.io/instance" = "temporal"
+      }
+      match_expressions {
+        key      = "app.kubernetes.io/component"
+        operator = "In"
+        values   = ["frontend", "history", "matching"]
+      }
+    }
+    policy_types = ["Ingress"]
+    ingress {
+      from {
+        pod_selector {
+          match_labels = {
+            "app.kubernetes.io/name"     = "temporal"
+            "app.kubernetes.io/instance" = "temporal"
+          }
+          match_expressions {
+            key      = "app.kubernetes.io/component"
+            operator = "In"
+            values   = ["frontend", "history", "matching", "worker"]
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = "rpc"
       }
     }
   }

@@ -49,6 +49,7 @@ jobs:
           python3 -m unittest discover -s .github/tests -p '*_test.py'
           python3 -m unittest discover -s .github/tests -p 'test_*.py'
           python3 -m unittest discover -s tools/runtime-security -p 'test_*.py'
+          python3 -m unittest discover -s tools/temporal-server -p 'test_*.py'
       - name: Test workload network boundaries without cluster access
         run: |
           python3 -m venv "$RUNNER_TEMP/network-tests"
@@ -88,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: [prod, shared]
+        environment: [prod, shared, query-converter, query-converter-github]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -112,6 +113,10 @@ jobs:
         if: ${{ matrix.environment == 'shared' }}
         working-directory: terraform/environments/shared
         run: terraform test -no-color
+      - name: Test public converter boundaries without cloud access
+        if: ${{ startsWith(matrix.environment, 'query-converter') }}
+        working-directory: terraform/environments/${{ matrix.environment }}
+        run: terraform test -no-color
       # Terraform cannot mock providers that define ephemeral resources, even
       # when a test overrides their module. Preserve the real production
       # validate above; run its mock assertions in a disposable tracked-source
@@ -128,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, downloads, kms-version-cleanup, networking]
+        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, feed-site, feed-reader, threat-feed-storage, downloads, kms-version-cleanup, networking]
     defaults:
       run:
         working-directory: terraform/modules/${{ matrix.module }}

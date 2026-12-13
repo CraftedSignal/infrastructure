@@ -261,13 +261,36 @@ resource "google_compute_backend_service" "notifier" {
   }
 }
 
-# --- URL map (single backend, all paths) -------------------------------
+# --- URL map (notifier host and independently activated feed paths) ----
 
 resource "google_compute_url_map" "notifier" {
   count           = local.use_lb ? 1 : 0
   project         = var.project_id
   name            = "feed-notifier-${var.environment}"
   default_service = google_compute_backend_service.notifier[0].id
+  dynamic "host_rule" {
+    for_each = var.site_backend_service_id != "" ? [1] : []
+    content {
+      hosts        = ["feed.craftedsignal.io"]
+      path_matcher = "feed-site"
+    }
+  }
+  dynamic "path_matcher" {
+    for_each = var.site_backend_service_id != "" ? [1] : []
+    content {
+      name            = "feed-site"
+      default_service = var.site_backend_service_id
+      # Website publication acknowledgment follows the actual HTML default.
+      # Permanent API/STIX paths survive a later website-default rollback.
+      dynamic "path_rule" {
+        for_each = var.reader_api_enabled ? [1] : []
+        content {
+          paths   = ["/api/v1/releases/latest", "/api/v1/snapshots/*", "/stix.json", "/stix", "/stix/*"]
+          service = var.reader_backend_service_id
+        }
+      }
+    }
+  }
 }
 
 # --- Managed SSL cert --------------------------------------------------
@@ -290,6 +313,7 @@ resource "google_compute_target_https_proxy" "notifier" {
   name             = "feed-notifier-${var.environment}"
   url_map          = google_compute_url_map.notifier[0].id
   ssl_certificates = [google_compute_managed_ssl_certificate.notifier[0].id]
+  certificate_map  = var.certificate_map != "" ? var.certificate_map : null
   ssl_policy       = var.ssl_policy_id != "" ? var.ssl_policy_id : null
 }
 
@@ -309,8 +333,51 @@ resource "google_compute_global_forwarding_rule" "notifier" {
   port_range            = "443"
 }
 
+# Restore plain HTTP availability after moving the site off Pages. This
+# listener only redirects; the existing HTTPS routing and backends stay intact.
+# Omitting host/path overrides and retaining the query preserves canonical URLs.
+resource "google_compute_url_map" "site_http_redirect" {
+  count   = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project = var.project_id
+  name    = "feed-site-http-redirect-${var.environment}"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "site_redirect" {
+  count   = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project = var.project_id
+  name    = "feed-site-http-redirect-${var.environment}"
+  url_map = google_compute_url_map.site_http_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "site_http_redirect" {
+  count                 = local.use_lb && var.site_backend_service_id != "" ? 1 : 0
+  project               = var.project_id
+  name                  = "feed-site-http-redirect-${var.environment}"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  target                = google_compute_target_http_proxy.site_redirect[0].id
+  ip_address            = google_compute_global_address.notifier[0].address
+  port_range            = "80"
+}
+
 # NOTE: When fronted by a serverless NEG the LB authenticates calls into
 # Cloud Run as Google's internal proxy identity — no allUsers binding is
 # required (and org policy blocks it anyway). Leaving Cloud Run with
 # default `roles/run.invoker` membership keeps the *.run.app URL closed
 # while the LB front continues to reach the service.
+
+# Expose the planned route contract for promotion/rollback verification.
+output "feed_host_routing" {
+  value = try({
+    default_service = one(google_compute_url_map.notifier[0].path_matcher).default_service
+    path_rules = [for rule in one(google_compute_url_map.notifier[0].path_matcher).path_rule : {
+      paths   = rule.paths
+      service = rule.service
+    }]
+  }, null)
+}

@@ -1,0 +1,5 @@
+# GCP-2026-097: only IAM-authorized callers may attach a service account.
+# Existing ComputeClasses specify no node service account. Do not add an
+# authorizedServiceAccounts list that would bypass IAM checks for K8s callers.
+autoprovisioningRestrictionConfig:
+  serviceAccountPermissionCheck: ENABLED

@@ -181,3 +181,9 @@ variable "enable_downloads" {
   type        = bool
   default     = false
 }
+
+variable "terraform_feed_resources_enabled" {
+  description = "Allow Terraform metadata lifecycle for the production feed registry, certificates and dedicated WIF pool; excludes artifact/object contents and token creation."
+  type        = bool
+  default     = false
+}

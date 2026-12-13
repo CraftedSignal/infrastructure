@@ -1,0 +1,3 @@
+# Unified diff context prefixes precede Go tabs and blank lines by design.
+# Check whitespace in the applied sources instead of treating patch data as Go.
+tools/temporal-server/patches/*.patch -whitespace

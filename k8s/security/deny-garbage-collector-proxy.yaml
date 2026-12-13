@@ -1,0 +1,33 @@
+# GCP-2026-095 temporary mitigation, as prescribed for GKE Autopilot.
+# Autopilot forbids admission rules targeting nodes/proxy. Remove only after
+# the control plane runs a patched version listed in the Google bulletin.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: deny-garbage-collector-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/proxy", "services/proxy"]
+  matchConditions:
+    - name: garbage-collector
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:kube-system:generic-garbage-collector' ||
+        request.userInfo.username ==
+        'system:kube-controller-manager'
+  validations:
+    - expression: "false"
+      message: "the garbage collector does not use proxy subresources"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: deny-garbage-collector-proxy
+spec:
+  policyName: deny-garbage-collector-proxy
+  validationActions: ["Deny"]

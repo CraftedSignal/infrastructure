@@ -45,3 +45,6 @@ docs/secret-rotation-inventory.md
 RELEASE_HANDOFF.md
 
 .worktrees/
+
+!/terraform/environments/query-converter/.terraform.lock.hcl
+!/terraform/environments/query-converter-github/.terraform.lock.hcl

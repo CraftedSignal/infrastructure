@@ -44,4 +44,19 @@ class CloudSqlBackupWorkflowTest < Minitest::Test
     assert_includes alert, "notification_channels"
     assert_includes alert, "cloudsql-backup-recency"
   end
+
+  def test_sdk_setup_avoids_optional_project_reads_and_calls_keep_explicit_projects
+    workflow = YAML.safe_load(File.read(WORKFLOW_PATH), aliases: true)
+    steps = workflow.fetch("jobs").fetch("check-production-backups").fetch("steps")
+    setup = steps.find { |step| step["uses"].to_s.start_with?("google-github-actions/setup-gcloud@") }
+    refute setup.fetch("with", {}).key?("project_id"), "setup must not probe optional project metadata"
+    run = steps.find { |step| step["name"] == "Check and record automated backup freshness" }.fetch("run")
+    # Keep the existing public/private diagnostic wrapper on the log-write call.
+    commands = run.gsub(/\\\n/, " ").lines.grep(/\bgcloud sql backups list\b|\bwrite_backup_status logging write\b/)
+    assert_equal 2, commands.length
+    commands.each { |command| assert_includes command, '--project="$PROJECT_ID"' }
+    source = File.read(TERRAFORM_PATH)
+    permissions = source.match(/permissions = \[(.*?)\]/m)[1].scan(/"([^"]+)"/).flatten
+    assert_equal %w[cloudsql.backupRuns.list cloudsql.instances.get logging.logEntries.create serviceusage.services.use], permissions.sort
+  end
 end

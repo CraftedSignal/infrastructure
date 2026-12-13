@@ -10,6 +10,7 @@ locals {
       local.temporal_admission_values.server.image,
       local.temporal_admission_values.admintools.image,
     ] : "docker.io/${trimprefix(image.repository, "docker.io/")}@${split("@", image.tag)[1]}"
+    if contains(["temporalio/server", "temporalio/admin-tools"], trimprefix(image.repository, "docker.io/"))
     ], [
     for container in yamldecode(file("${path.module}/../../../k8s/base/vacuum-analyze-job.yaml")).spec.template.spec.containers : container.image
   ])
@@ -24,5 +25,8 @@ locals {
     # transition to the newer digest in cloudsql-proxy.yaml. Remove after
     # the deployment and its rollback window no longer use this image.
     "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89",
+    # The patched first-party server requires attestation. Retain the prior
+    # official vendor image only for an image-only rollback, with no migration.
+    "docker.io/temporalio/server@sha256:7bf69188a6232fea14869b9cef3d94aa82a1601d99517f7e86c71f22da4e0670",
   ]))
 }

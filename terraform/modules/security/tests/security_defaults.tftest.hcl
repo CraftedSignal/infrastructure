@@ -354,3 +354,25 @@ run "signed_main_workflows_have_disjoint_infrastructure_trust" {
     error_message = "Terraform administration must admit only deploy-infra; bot namespace deploys must admit only deploy-threat-bot."
   }
 }
+
+run "feed_resource_management_excludes_runtime_data_and_impersonation" {
+  command = plan
+  variables { terraform_feed_resources_enabled = true }
+  assert {
+    condition     = alltrue([for permission in ["certificatemanager.certs.get", "certificatemanager.certs.create", "certificatemanager.certmapentries.get", "certificatemanager.certmaps.use", "artifactregistry.repositories.get", "artifactregistry.repositories.setIamPolicy", "iam.googleapis.com/workloadIdentityPools.get", "iam.googleapis.com/workloadIdentityPools.getAttestationRules", "iam.googleapis.com/workloadIdentityPoolProviders.update"] : contains(google_project_iam_custom_role.terraform_provisioner.permissions, permission)])
+    error_message = "Feed infrastructure must remain manageable by the protected Terraform identity."
+  }
+  assert {
+    condition     = alltrue([for permission in ["artifactregistry.repositories.downloadArtifacts", "artifactregistry.repositories.uploadArtifacts", "storage.objects.get", "storage.objects.create", "iam.serviceAccounts.getAccessToken", "cloudkms.cryptoKeyVersions.useToSign"] : !contains(google_project_iam_custom_role.terraform_provisioner.permissions, permission)])
+    error_message = "Infrastructure management must not grant runtime data, image content, token creation, or signing privileges."
+  }
+}
+
+run "feed_attestation_metadata_read_is_opt_in" {
+  command = plan
+  variables { terraform_feed_resources_enabled = false }
+  assert {
+    condition     = !contains(google_project_iam_custom_role.terraform_provisioner.permissions, "iam.googleapis.com/workloadIdentityPools.getAttestationRules")
+    error_message = "Attestation metadata read must not be added outside the existing feed resource management gate."
+  }
+}

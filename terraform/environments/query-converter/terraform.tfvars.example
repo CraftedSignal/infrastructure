@@ -1,0 +1,5 @@
+project_id         = "craftedsignal-query-converter"
+org_id             = "REPLACE_WITH_ORG_ID"
+billing_account    = "REPLACE_WITH_BILLING_ACCOUNT"
+report_readers     = ["group:REPLACE_WITH_REPORT_REVIEWERS@example.com"]
+container_image    = "" # Bootstrap only; then use the reviewed registry sha256 digest.

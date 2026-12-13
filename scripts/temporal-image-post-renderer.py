@@ -12,11 +12,16 @@ IMAGE_LINE = re.compile(
     r"""^([ \t]*image:[ \t]*)(["']?)([^ \t"'#\r\n]+)\2([ \t]*(?:#[^\r\n]*)?)(\r?)$""",
     re.MULTILINE,
 )
-TEMPORAL_IMAGE = re.compile(
-    r"(?:docker\.io/)?temporalio/(server|admin-tools)(?=[:@]|$)"
+PRIVATE_SERVER = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
+SUPPORTED_REPOSITORY = (
+    r"(?:(?:docker\.io/)?temporalio/(?:server|admin-tools)|"
+    + re.escape(PRIVATE_SERVER)
+    + r"|gcr\.io/cloud-sql-connectors/cloud-sql-proxy|docker\.io/library/postgres"
+    + r")"
 )
+TEMPORAL_IMAGE = re.compile(SUPPORTED_REPOSITORY + r"(?=[:@]|$)")
 PINNED_IMAGE = re.compile(
-    r"(?:docker\.io/)?temporalio/(server|admin-tools)"
+    r"(" + SUPPORTED_REPOSITORY + r")"
     r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@(sha256:[a-f0-9]{64})"
 )
 
@@ -28,10 +33,12 @@ def render(manifest):
             return match.group(0)
         pinned = PINNED_IMAGE.fullmatch(reference)
         if pinned is None:
-            raise ValueError("Temporal images must carry an exact sha256 digest.")
-        image, digest = pinned.groups()
+            raise ValueError("Managed images must carry an exact sha256 digest.")
+        repository, digest = pinned.groups()
+        if repository.startswith("temporalio/"):
+            repository = "docker.io/" + repository
         return (
-            f"{prefix}{quote}docker.io/temporalio/{image}@{digest}"
+            f"{prefix}{quote}{repository}@{digest}"
             f"{quote}{suffix}{carriage_return}"
         )
 

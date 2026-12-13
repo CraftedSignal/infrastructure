@@ -25,6 +25,14 @@ on:
           - plan
           - apply
         default: 'plan'
+      deployment_scope:
+        description: 'Full roots, or the reviewed notifier image only (production dispatch).'
+        required: true
+        type: choice
+        options:
+          - full
+          - notifier
+        default: 'full'
 
 permissions:
   contents: read
@@ -40,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      deployment_scope: ${{ steps.set-matrix.outputs.deployment_scope }}
       environments: ${{ steps.set-matrix.outputs.environments }}
       is_apply: ${{ steps.set-matrix.outputs.is_apply }}
       has_prod: ${{ steps.set-matrix.outputs.has_prod }}
@@ -53,6 +62,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_ENV: ${{ github.event.inputs.environment }}
           INPUT_ACTION: ${{ github.event.inputs.action }}
+          INPUT_DEPLOYMENT_SCOPE: ${{ github.event.inputs.deployment_scope }}
           STATE_AUDIT_PREPARED: ${{ vars.STATE_BUCKET_AUDIT_PREPARED }}
           STATE_BUCKET_PERMISSION_ALERT_VERIFIED: ${{ vars.STATE_BUCKET_PERMISSION_ALERT_VERIFIED }}
           SHARED_STATE_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED }}
@@ -66,6 +76,12 @@ jobs:
           DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID: ${{ (github.event.repository.private == true && vars.DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID) || (github.event.repository.private == false && secrets.PUBLIC_DOWNLOADS_LICENSES_GITHUB_INSTALLATION_ID) || '' }}
         run: |
           set -euo pipefail
+          deployment_scope="${INPUT_DEPLOYMENT_SCOPE:-full}"
+          case "$deployment_scope" in full|notifier) ;; *) echo '::error::Invalid deployment scope'; exit 1 ;; esac
+          if [[ "$deployment_scope" == 'notifier' && ( "$EVENT_NAME" != 'workflow_dispatch' || "$INPUT_ENV" != 'prod' ) ]]; then
+            echo '::error::Notifier scope requires a production dispatch'
+            exit 1
+          fi
           if [ "${DOWNLOADS_ENABLED:-}" = 'true' ]; then
             for id in "${DOWNLOADS_GITHUB_REPOSITORY_ID:-}" "${DOWNLOADS_GITHUB_APP_ID:-}" \
               "${DOWNLOADS_GITHUB_INSTALLATION_ID:-}" "${DOWNLOADS_LICENSES_GITHUB_APP_ID:-}" \
@@ -78,6 +94,7 @@ jobs:
           fi
           if [ "$EVENT_NAME" == "schedule" ]; then
             {
+              echo 'deployment_scope=full'
               echo 'environments=["shared"]'
               echo "has_prod=false"
               echo "is_apply=false"
@@ -159,6 +176,7 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
           {
+            echo "deployment_scope=$deployment_scope"
             echo "is_apply=$is_apply"
             echo "is_prepare_state_migration=$is_prepare_state_migration"
             echo "is_migrate_state=$is_migrate_state"
@@ -168,6 +186,7 @@ jobs:
       - name: Require apply approvals
         if: steps.set-matrix.outputs.is_apply == 'true' && github.event.repository.private == true
         env:
+          DEPLOYMENT_SCOPE: ${{ steps.set-matrix.outputs.deployment_scope }}
           SHARED_APPROVAL: ${{ secrets.APPROVED_SHARED_PLAN_SHA256 }}
           PROD_APPROVAL: ${{ secrets.APPROVED_PROD_PLAN_SHA256 }}
           HAS_PROD: ${{ steps.set-matrix.outputs.has_prod }}
@@ -182,7 +201,7 @@ jobs:
             now=$(date +%s)
             [[ "$commit" == "$GITHUB_SHA" ]] && (( expiry > now && expiry <= now + 3600 ))
           }
-          if ! valid_approval "$SHARED_APPROVAL" || { [[ "$HAS_PROD" == 'true' ]] && ! valid_approval "$PROD_APPROVAL"; }; then
+          if { [[ "${DEPLOYMENT_SCOPE:-full}" != 'notifier' ]] && ! valid_approval "$SHARED_APPROVAL"; } || { [[ "$HAS_PROD" == 'true' ]] && ! valid_approval "$PROD_APPROVAL"; }; then
             echo '::error::Private plan approvals are required for every root before apply'
             exit 1
           fi
@@ -190,7 +209,7 @@ jobs:
   review-shared:
     name: Review shared Terraform plan
     needs: prepare
-    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' }}
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.prepare.outputs.deployment_scope != 'notifier' }}
     runs-on: ubuntu-latest
     environment: terraform-review-shared
     timeout-minutes: 5
@@ -336,11 +355,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Require Cloud Storage data-access audit logs
         if: matrix.environment == 'shared'
@@ -553,27 +572,33 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared < "$TF_PLAN_JSON_FILE"
 
+      - name: Record read-only shared prerequisites
+        if: steps.shared_plan_safety.outcome == 'success' && needs.prepare.outputs.deployment_scope == 'notifier'
+        run: |
+          echo 'Shared prerequisites and refreshed plan checked read-only; shared drift was not reconciled.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Any shared drift remains unresolved private evidence; this run makes no shared apply or all-roots-clean claim.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Begin public shared plan review
-        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false && needs.prepare.outputs.deployment_scope != 'notifier'
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" start shared
 
       - name: Wait for public shared plan review
         id: shared_public_plan_approval
-        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == false && needs.prepare.outputs.deployment_scope != 'notifier'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" wait shared
 
       - name: Verify privately approved shared plan
         id: shared_plan_approval
-        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == true
+        if: needs.prepare.outputs.is_apply == 'true' && steps.shared_plan_safety.outcome == 'success' && github.event.repository.private == true && needs.prepare.outputs.deployment_scope != 'notifier'
         env:
           APPROVED_TERRAFORM_PLAN_SHA256: ${{ secrets.APPROVED_SHARED_PLAN_SHA256 }}
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared --require-approval < "$TF_PLAN_JSON_FILE"
 
       - name: Refresh public shared Google Cloud credentials
         id: shared_public_reauth
-        if: needs.prepare.outputs.is_apply == 'true' && github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success'
+        if: needs.prepare.outputs.is_apply == 'true' && github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success' && needs.prepare.outputs.deployment_scope != 'notifier'
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           workload_identity_provider: ${{ secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
@@ -581,7 +606,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       - name: Terraform Apply
-        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.shared_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.shared_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success' && steps.shared_public_reauth.outcome == 'success'))
+        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.shared_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.shared_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.shared_public_plan_approval.outcome == 'success' && steps.shared_public_reauth.outcome == 'success')) && needs.prepare.outputs.deployment_scope != 'notifier'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
@@ -706,11 +731,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Require production Cloud Storage data-access audit logs
         env:
@@ -870,20 +895,82 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" < "$TF_PLAN_JSON_FILE"
 
+      - name: Check notifier plan scope
+        id: notifier_plan
+        if: steps.production_plan_safety.outcome == 'success'
+        env:
+          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope }}
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-plan.py" --scope "$DEPLOYMENT_SCOPE" < "$TF_PLAN_JSON_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go for notifier verification tools
+        if: steps.notifier_plan.outputs.required == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Set up Trivy for notifier incident gate
+        if: steps.notifier_plan.outputs.required == 'true'
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
+        with:
+          version: v0.77.0
+          cache: false
+
+      - name: Install pinned notifier verification tools
+        if: steps.notifier_plan.outputs.required == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/notifier-tools"
+          if ! (
+            export GOBIN="$RUNNER_TEMP/notifier-tools" GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 || exit $?
+            go install -tags=containers_image_openpgp,exclude_graphdriver_btrfs -ldflags='-X main.version=1.57.2' github.com/anchore/syft/cmd/syft@v1.57.2 || exit $?
+          ) > "$RUNNER_TEMP/notifier-tool-setup.log" 2>&1; then
+            echo '::error::Pinned notifier verifier setup failed; private diagnostics remain runner-local'
+            exit 1
+          fi
+          echo "$RUNNER_TEMP/notifier-tools" >> "$GITHUB_PATH"
+
+      - name: Verify notifier artifact and fresh scans
+        id: notifier_artifact
+        if: steps.notifier_plan.outcome == 'success'
+        env:
+          NOTIFIER_REQUIRED: ${{ steps.notifier_plan.outputs.required }}
+        run: |
+          set -euo pipefail
+          case "$NOTIFIER_REQUIRED" in
+            true)
+              bash "$GITHUB_WORKSPACE/.github/scripts/notifier-verify.sh"
+              python3 - "$GITHUB_WORKSPACE/.github/releases/notifier-8e5ce59.json" <<'PYINFO' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          release = json.load(open(sys.argv[1]))
+          print('Notifier artifact gate passed for the exact saved production plan.')
+          print('Previous digest: `' + release['previous_digest'] + '`. Reviewed digest: `' + release['digest'] + '`.')
+          print('Source revision: `' + release['source_revision'] + '`. Binary SHA256: `' + release['binary_sha256'] + '`.')
+          print('Native operator assembly; no Dockerfile execution, hosted provenance or reproducibility claim. Raw reports remain confidential.')
+          PYINFO
+              ;;
+            false) echo 'No notifier image transition in the production plan.' ;;
+            *) echo '::error::Unknown notifier verification state'; exit 1 ;;
+          esac
+
       - name: Begin public production plan review
-        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false && steps.notifier_artifact.outcome == 'success'
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" start prod
 
       - name: Wait for public production plan review
         id: production_public_plan_approval
-        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == false && steps.notifier_artifact.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" wait prod
 
       - name: Verify privately approved production plan
         id: production_plan_approval
-        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == true
+        if: needs.prepare.outputs.is_apply == 'true' && steps.production_plan_safety.outcome == 'success' && github.event.repository.private == true && steps.notifier_artifact.outcome == 'success'
         env:
           APPROVED_TERRAFORM_PLAN_SHA256: ${{ secrets.APPROVED_PROD_PLAN_SHA256 }}
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --require-approval < "$TF_PLAN_JSON_FILE"
@@ -898,9 +985,12 @@ jobs:
           service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
 
       - name: Terraform Apply
-        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.production_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.production_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.production_public_plan_approval.outcome == 'success' && steps.production_public_reauth.outcome == 'success'))
+        if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.production_plan_safety.outcome == 'success' && ((github.event.repository.private == true && steps.production_plan_approval.outcome == 'success') || (github.event.repository.private == false && steps.production_public_plan_approval.outcome == 'success' && steps.production_public_reauth.outcome == 'success')) && steps.notifier_plan.outcome == 'success' && steps.notifier_artifact.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          APPROVED_TERRAFORM_PLAN_SHA256: ${{ secrets.APPROVED_PROD_PLAN_SHA256 }}
+          NOTIFIER_REQUIRED: ${{ steps.notifier_plan.outputs.required }}
+          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           EXPECTED_PUBLIC_CREDENTIALS_FILE: ${{ steps.production_public_reauth.outputs.credentials_file_path }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -911,6 +1001,19 @@ jobs:
           if [[ "$REPOSITORY_PRIVATE" == 'false' ]]; then
             [[ -n "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && "${GOOGLE_APPLICATION_CREDENTIALS:-}" == "$EXPECTED_PUBLIC_CREDENTIALS_FILE" && -f "$EXPECTED_PUBLIC_CREDENTIALS_FILE" ]] || { echo '::error::Fresh Google credentials are unavailable'; exit 1; }
             python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" verify prod
+          fi
+          # Recheck the same confidential JSON and artifact proof after actual
+          # independent review, immediately before the existing saved-plan apply.
+          notifier_state=$(python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-plan.py" --scope "$DEPLOYMENT_SCOPE" < "$TF_PLAN_JSON_FILE")
+          [[ "$notifier_state" == "required=$NOTIFIER_REQUIRED" ]] || { echo '::error::Notifier gate state changed'; exit 1; }
+          if [[ "$NOTIFIER_REQUIRED" == 'true' ]]; then
+            python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-attest.py" "$RUNNER_TEMP/notifier-promotion"
+            # Signing/readback must not extend or bypass the approval lifetime.
+            if [[ "$REPOSITORY_PRIVATE" == 'false' ]]; then
+              python3 "$GITHUB_WORKSPACE/.github/scripts/public-runner-approval.py" verify prod
+            else
+              python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --require-approval < "$TF_PLAN_JSON_FILE"
+            fi
           fi
           if ! terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE" > "$RUNNER_TEMP/prod-apply.log" 2>&1; then
             echo '::error::Terraform apply failed; confidential provider diagnostics are not published'
@@ -925,12 +1028,14 @@ jobs:
           TF_PLAN_STDERR_LOG="$RUNNER_TEMP/prod-plan-stderr.log"
           TF_PLAN_JSON_FILE="$RUNNER_TEMP/prod-plan.json"
           TF_PLAN_SHOW_LOG="$RUNNER_TEMP/prod-plan-show.log"
+          rm -rf -- "$RUNNER_TEMP/notifier-promotion" "$RUNNER_TEMP/notifier-tools"
+          rm -f -- "$RUNNER_TEMP/notifier-tool-setup.log"
           rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/prod-apply.log" "$RUNNER_TEMP/prod-drift.tfplan" "$RUNNER_TEMP/prod-drift.log" "$RUNNER_TEMP/private-plan-prod.json.gpg" "$RUNNER_TEMP/terraform-review-prod.json"
 
   cancel-failed-shared-review:
     name: Cancel failed shared plan review
     needs: [prepare, terraform]
-    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && always() && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.terraform.result != 'success' }}
+    if: ${{ (github.event.repository.private == true || (github.event.repository.private == false && vars.PUBLIC_INFRA_EXECUTION_ENABLED == 'true' && vars.PUBLIC_IDENTITY_PREPARED == 'true' && vars.PUBLIC_IDENTITY_ENABLED == 'true')) && github.repository_id == '1477651392' && github.repository_owner_id == '217312886' && github.repository == 'CraftedSignal/infrastructure' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && always() && github.event.repository.private == false && needs.prepare.outputs.is_apply == 'true' && needs.terraform.result != 'success' && needs.prepare.outputs.deployment_scope != 'notifier' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1098,11 +1203,11 @@ jobs:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
           service_account: ${{ matrix.environment == 'shared' && secrets.GCP_SERVICE_ACCOUNT || secrets.GCP_TERRAFORM_SERVICE_ACCOUNT_PROD }}
+          # Auth exports the same CLI default without Resource Manager probes.
+          project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ matrix.environment == 'shared' && secrets.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Require reviewed operator access CIDRs
         if: matrix.environment == 'shared'

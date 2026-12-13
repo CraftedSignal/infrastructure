@@ -40,9 +40,9 @@ jobs:
           service_account: sa-cloudsql-backup-checker@${{ secrets.GCP_PROJECT_ID_PROD }}.iam.gserviceaccount.com
 
       - name: Set up Cloud SDK
+        # Both checker calls pass --project; setting a default also probes
+        # optional Resource Manager project/environment-tag metadata.
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
 
       - name: Recheck current main before operation
         env:

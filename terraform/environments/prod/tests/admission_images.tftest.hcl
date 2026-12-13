@@ -13,6 +13,7 @@ variables {
   human_operator_email    = "operator@reserved.example"
   gmail_delegated_subject = "mailer@reserved.example"
   cloudflare_api_token    = "unused-test-token"
+  authorized_networks     = []
 }
 
 run "blocking_admission_covers_maintenance_and_vendor_images" {
@@ -33,7 +34,7 @@ run "blocking_admission_covers_maintenance_and_vendor_images" {
       length([for image in local.approved_vendor_images : image if startswith(image, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:")]) == 2 &&
       contains(local.approved_vendor_images, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89")
     )
-    error_message = "Both maintenance containers and both Temporal vendor images need exact immutable approvals; mutable images and registry wildcards are forbidden."
+    error_message = "Maintenance, official Temporal tools and rollback images need exact immutable approvals; mutable images and registry wildcards are forbidden."
   }
 
   assert {
@@ -43,10 +44,21 @@ run "blocking_admission_covers_maintenance_and_vendor_images" {
           local.temporal_admission_values.server.image,
           local.temporal_admission_values.admintools.image,
         ] : "docker.io/${trimprefix(image.repository, "docker.io/")}@${split("@", image.tag)[1]}"
+        if contains(["temporalio/server", "temporalio/admin-tools"], trimprefix(image.repository, "docker.io/"))
         ], [
         for container in yamldecode(file("${path.module}/../../../k8s/base/vacuum-analyze-job.yaml")).spec.template.spec.containers : container.image
       ]) : contains(local.approved_vendor_images, replace(image, "/:[^/:@]+(@sha256:[a-f0-9]{64})$/", "$1"))
     ])
-    error_message = "The post-rendered Temporal and maintenance image references must exactly match their digest-only approvals."
+    error_message = "Official Temporal and maintenance image references must exactly match their digest-only approvals."
+  }
+
+  assert {
+    condition = (
+      local.temporal_admission_values.server.image.repository == "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server" &&
+      !anytrue([for image in local.approved_vendor_images : strcontains(image, "docker.pkg.dev/")]) &&
+      contains(local.approved_vendor_images, "docker.io/temporalio/server@sha256:7bf69188a6232fea14869b9cef3d94aa82a1601d99517f7e86c71f22da4e0670") &&
+      var.binary_authorization_enforcement_mode == "ENFORCED_BLOCK_AND_AUDIT_LOG"
+    )
+    error_message = "The private Temporal server must require first-party attestation, with the exact official server retained only for rollback."
   }
 }

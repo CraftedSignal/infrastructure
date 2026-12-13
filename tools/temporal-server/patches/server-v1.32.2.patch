@@ -1,0 +1,156 @@
+diff --git a/common/persistence/sql/sqlplugin/postgresql/namespace.go b/common/persistence/sql/sqlplugin/postgresql/namespace.go
+index 58a5149..c9ca525 100644
+--- a/common/persistence/sql/sqlplugin/postgresql/namespace.go
++++ b/common/persistence/sql/sqlplugin/postgresql/namespace.go
+@@ -12,7 +12,8 @@ import (
+ const (
+ 	createNamespaceQuery = `INSERT INTO 
+  namespaces (partition_id, id, name, is_global, data, data_encoding, notification_version)
+- VALUES($1, $2, $3, $4, $5, $6, $7)`
++ VALUES($1, $2, $3, $4, $5, $6, $7)
++ ON CONFLICT DO NOTHING`
+ 
+ 	updateNamespaceQuery = `UPDATE namespaces 
+  SET name = $1, data = $2, data_encoding = $3, is_global = $4, notification_version = $5
+@@ -45,7 +46,18 @@ func (pdb *db) InsertIntoNamespace(
+ 	ctx context.Context,
+ 	row *sqlplugin.NamespaceRow,
+ ) (sql.Result, error) {
+-	return pdb.ExecContext(ctx, createNamespaceQuery, partitionID, row.ID, row.Name, row.IsGlobal, row.Data, row.DataEncoding, row.NotificationVersion)
++	result, err := pdb.ExecContext(ctx, createNamespaceQuery, partitionID, row.ID, row.Name, row.IsGlobal, row.Data, row.DataEncoding, row.NotificationVersion)
++	if err != nil {
++		return nil, err
++	}
++	rowsAffected, err := result.RowsAffected()
++	if err != nil {
++		return nil, err
++	}
++	if rowsAffected == 0 {
++		return nil, serviceerror.NewNamespaceAlreadyExistsf("name: %v", row.Name)
++	}
++	return result, nil
+ }
+ 
+ // UpdateNamespace updates a single row in namespaces table
+diff --git a/common/persistence/tests/postgresql_namespace_conflict_test.go b/common/persistence/tests/postgresql_namespace_conflict_test.go
+new file mode 100644
+index 0000000..467ab36
+--- /dev/null
++++ b/common/persistence/tests/postgresql_namespace_conflict_test.go
+@@ -0,0 +1,63 @@
++package tests
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"go.temporal.io/api/serviceerror"
++	"go.temporal.io/server/common/metrics"
++	"go.temporal.io/server/common/persistence/sql"
++	"go.temporal.io/server/common/persistence/sql/sqlplugin"
++	"go.temporal.io/server/common/primitives"
++	"go.temporal.io/server/common/resolver"
++)
++
++func (p *PostgreSQLSuite) TestNamespaceConflictDoesNotAbortTransaction() {
++	t := p.T()
++	testData, tearDown := setUpPostgreSQLTest(t, p.pluginName, p.connectAttrs)
++	defer tearDown()
++	store, err := sql.NewSQLDB(sqlplugin.DbKindMain, testData.Cfg, resolver.NewNoopResolver(), testData.Logger, metrics.NoopMetricsHandler)
++	require.NoError(t, err)
++	defer func() { require.NoError(t, store.Close()) }()
++
++	for _, conflict := range []string{"id", "name", "both"} {
++		t.Run(conflict, func(t *testing.T) {
++			tx, err := store.BeginTx(t.Context())
++			require.NoError(t, err)
++			defer func() { require.NoError(t, tx.Rollback()) }()
++			original := sqlplugin.NamespaceRow{
++				ID: primitives.NewUUID(), Name: "original", Data: []byte("original"), DataEncoding: "Proto3",
++			}
++			_, err = tx.InsertIntoNamespace(t.Context(), &original)
++			require.NoError(t, err)
++			duplicate := original
++			duplicate.Data = []byte("replacement must not be written")
++			if conflict == "id" {
++				duplicate.Name = "other-name"
++			}
++			if conflict == "name" {
++				duplicate.ID = primitives.NewUUID()
++			}
++			_, err = tx.InsertIntoNamespace(t.Context(), &duplicate)
++			require.ErrorAs(t, err, new(*serviceerror.NamespaceAlreadyExists))
++			rows, err := tx.SelectFromNamespace(t.Context(), sqlplugin.NamespaceFilter{ID: &original.ID})
++			require.NoError(t, err, "handled duplicate must leave PostgreSQL transaction usable")
++			require.Equal(t, []sqlplugin.NamespaceRow{original}, rows)
++		})
++	}
++}
++
++func (p *PostgreSQLSuite) TestNamespaceNonConflictErrorsRemainErrors() {
++	t := p.T()
++	testData, tearDown := setUpPostgreSQLTest(t, p.pluginName, p.connectAttrs)
++	defer tearDown()
++	store, err := sql.NewSQLDB(sqlplugin.DbKindMain, testData.Cfg, resolver.NewNoopResolver(), testData.Logger, metrics.NoopMetricsHandler)
++	require.NoError(t, err)
++	defer func() { require.NoError(t, store.Close()) }()
++	_, err = store.InsertIntoNamespace(t.Context(), &sqlplugin.NamespaceRow{
++		Name: "missing-id", Data: []byte("invalid"), DataEncoding: "Proto3",
++	})
++	require.Error(t, err)
++	var duplicate *serviceerror.NamespaceAlreadyExists
++	require.NotErrorAs(t, err, &duplicate, "non-unique constraint violations must remain database errors")
++}
+diff --git a/service/history/queues/executable.go b/service/history/queues/executable.go
+index 3fe2b39..757a15a 100644
+--- a/service/history/queues/executable.go
++++ b/service/history/queues/executable.go
+@@ -25,6 +25,7 @@ import (
+ 	"go.temporal.io/server/common/circuitbreaker"
+ 	"go.temporal.io/server/common/clock"
+ 	"go.temporal.io/server/common/cluster"
++	"go.temporal.io/server/common/contextutil"
+ 	"go.temporal.io/server/common/dynamicconfig"
+ 	"go.temporal.io/server/common/headers"
+ 	"go.temporal.io/server/common/log"
+@@ -274,7 +275,7 @@ func (e *executableImpl) Execute() (retErr error) {
+ 		callerInfo = headers.NewPreemptableCallerInfo(ns.String())
+ 	}
+ 	ctx := headers.SetCallerInfo(
+-		metrics.AddMetricsContext(context.Background()),
++		metrics.AddMetricsContext(contextutil.WithMetadataContext(context.Background())),
+ 		callerInfo,
+ 	)
+ 	e.Unlock()
+diff --git a/service/history/queues/executable_test.go b/service/history/queues/executable_test.go
+index 2b4a4c9..9275f30 100644
+--- a/service/history/queues/executable_test.go
++++ b/service/history/queues/executable_test.go
+@@ -15,6 +15,7 @@ import (
+ 	"go.temporal.io/server/chasm"
+ 	"go.temporal.io/server/common/clock"
+ 	"go.temporal.io/server/common/cluster"
++	"go.temporal.io/server/common/contextutil"
+ 	"go.temporal.io/server/common/definition"
+ 	"go.temporal.io/server/common/dynamicconfig"
+ 	"go.temporal.io/server/common/headers"
+@@ -112,6 +113,19 @@ func (s *executableSuite) TestExecute_TaskExecuted() {
+ 	s.NoError(executable.Execute())
+ }
+ 
++func (s *executableSuite) TestExecute_MetadataContext() {
++	executable := s.newTestExecutable()
++	for range 2 {
++		s.mockExecutor.EXPECT().Execute(gomock.Any(), executable).Do(func(ctx context.Context, _ any) {
++			s.Require().True(contextutil.ContextHasMetadata(ctx))
++			_, exists := contextutil.ContextMetadataGet(ctx, contextutil.MetadataKeyWorkflowType)
++			s.False(exists, "each attempt must have its own metadata storage")
++			s.True(contextutil.ContextMetadataSet(ctx, contextutil.MetadataKeyWorkflowType, "child-workflow"))
++		}).Return(queues.ExecuteResponse{})
++		s.Require().NoError(executable.Execute())
++	}
++}
++
+ func (s *executableSuite) TestExecute_InMemoryNoUserLatency_SingleAttempt() {
+ 	scheduleLatency := 100 * time.Millisecond
+ 	userLatency := 500 * time.Millisecond
