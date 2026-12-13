@@ -113,6 +113,13 @@ jobs:
         if: ${{ matrix.environment == 'shared' }}
         working-directory: terraform/environments/shared
         run: terraform test -no-color
+      - name: Evaluate shared WIF claim boundaries without cloud access
+        if: ${{ matrix.environment == 'shared' }}
+        working-directory: terraform/environments/shared
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wif-cel-tests"
+          "$RUNNER_TEMP/wif-cel-tests/bin/python" -m pip install -r tests/requirements-cel.txt
+          "$RUNNER_TEMP/wif-cel-tests/bin/python" tests/wif_condition_test.py
       - name: Test public converter boundaries without cloud access
         if: ${{ startsWith(matrix.environment, 'query-converter') }}
         working-directory: terraform/environments/${{ matrix.environment }}

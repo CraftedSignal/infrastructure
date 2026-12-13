@@ -110,6 +110,11 @@ publishing job can be retried from its original main-push
 run. Releases contain the tracked source configuration; production deployment
 and verification follow the separate operations and application release flows.
 
+The publisher waits about five minutes for remaining required checks, then fails
+without publishing if they are still incomplete. Source tags and releases use
+`GITHUB_TOKEN`, so they do not trigger tag-push or release workflows; see
+[GitHub's event-triggering rules](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs).
+
 ## Private operations
 
 For GitHub Actions UI instructions for main-only Terraform plan/apply dispatches,
