@@ -29,8 +29,8 @@ verification; observe the next real incident for delivery evidence.
 ## Budget forwarding and rollout
 
 The existing monthly EUR 200 budget keeps its 50%, 80% and 100% current-spend
-thresholds and 100% forecast threshold. Its Pub/Sub messages go to the existing
-production error-reporting ingestor's `/budget-alerts` endpoint. A dedicated
+thresholds and 100% forecast threshold. The prepared Pub/Sub route forwards to
+the existing production error-reporting ingestor's `/budget-alerts` endpoint. A dedicated
 push identity authenticates with the configured HTTPS custom audience. The app
 checks the exact push principal, subscription, billing account and existing
 budget UUID before sending an actual or forecast alert to Slack. Subscription
@@ -38,16 +38,41 @@ retries and seven-day retention handle transient failures. In-memory successful
 message suppression is bounded; Pub/Sub remains at least once across instances
 and restarts.
 
-Deploy the handler image and production topic, authenticated subscription and
-scoped bindings through the existing independent saved-plan gate. Set the
-production deployment's `BILLING_BUDGET_ID` repository variable to the existing
-budget UUID; `TF_VAR_BILLING_ACCOUNT` supplies the existing account allowlist.
-Verify route configuration and authenticated handler readiness before disabling
-budget IAM-recipient emails. The shared Terraform runner has billing metadata
-read access, not budget-write authority: use the already authorized billing
-operator for the narrow notification-rule update after the adapter is ready,
-then require a fresh saved Terraform plan to confirm desired-state consistency.
-Do not widen billing IAM or use a blanket Terraform apply.
+The rollout uses two reviewed source phases. This first phase preserves the live
+budget `notificationsRule` verbatim, including default IAM recipients, while
+persisting Monitoring routing and deploying the handler, production topic,
+authenticated subscription and topic/service-scoped bindings. The production
+handler image is the immutable v0.2.0 release. Set the production deployment's
+`BILLING_BUDGET_ID` repository variable to the existing budget UUID;
+`TF_VAR_BILLING_ACCOUNT` supplies the existing account allowlist.
+
+1. Run the canonical deployment workflow with `environment=prod`, `action=plan`
+   and `deployment_scope=full` on the merged first-phase source. Review both full
+   roots: shared must preserve the budget rule and neither root may delete,
+   forget or replace managed resources. Production must show the exact handler
+   digest, five allowlist values, stable custom audience, authenticated push
+   route and narrowly scoped bindings.
+2. Use the same canonical full-root apply workflow and its independent saved-plan
+   approvals for shared and production. Shared runs before production. The
+   existing notifier scope permits only that notifier's image and cannot deploy
+   this budget route. Do not use targeted or manual Terraform applies.
+3. Verify deployed image/configuration, enabled subscription, publisher and push
+   identity scopes, and authenticated handler readiness without generating a
+   synthetic paid event or Slack message. Until then, default IAM budget emails
+   remain enabled; the route is not yet attached to the budget.
+4. After readiness, the already authorized billing operator performs a narrow
+   `notificationsRule`-only update: add the production topic and schema `1.0`,
+   disable default IAM/project-level recipients, and retain the established real
+   disabled Billing Alerts Email reference. The shared Terraform runner has only
+   billing metadata read access; do not widen billing IAM.
+5. Merge the separate final source change recording that exact notification
+   rule, then obtain fresh full-root plans. Require the budget to be a no-op and
+   retain the independent saved-plan approvals for any apply. No budget amount,
+   project filter or native threshold changes belong in either phase.
+
+The disabled broken shared webhook was previously selected by a data lookup,
+not managed as a resource in this source. Selecting the authenticated native
+Slack channel does not delete or forget a managed notification channel.
 
 Native budget threshold fields require an email notification option, so retain
 the established real Billing Alerts Email channel reference with the channel

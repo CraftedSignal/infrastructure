@@ -578,14 +578,11 @@ resource "google_billing_budget" "monthly" {
     spend_basis       = "FORECASTED_SPEND"
   }
 
+  # Preserve the live notification rule until the production Slack route is
+  # deployed and verified. The final cutover is a separate reviewed source change.
   all_updates_rule {
-    # Native threshold/forecast fields require a real email option. Retain the
-    # established disabled channel; do not use fake recipients or remove rules.
     monitoring_notification_channels = [google_monitoring_notification_channel.billing_email.name]
-    disable_default_iam_recipients   = true
-    enable_project_level_recipients  = false
-    pubsub_topic                     = "projects/${var.prod_project_id}/topics/billing-budget-alerts-prod"
-    schema_version                   = "1.0"
+    disable_default_iam_recipients   = false
   }
 
   depends_on = [google_project_service.billing_budgets]

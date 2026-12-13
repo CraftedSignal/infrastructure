@@ -69,7 +69,7 @@ run "disabled_shared_native_slack_is_rejected" {
   expect_failures = [data.google_monitoring_notification_channel.shared_alerts]
 }
 
-run "budget_preserves_native_thresholds_and_uses_slack_forwarding" {
+run "budget_preserves_native_rules_until_route_cutover" {
   command = plan
   variables { monthly_budget_eur = "200" }
   plan_options {
@@ -80,13 +80,12 @@ run "budget_preserves_native_thresholds_and_uses_slack_forwarding" {
       google_billing_budget.monthly.amount[0].specified_amount[0].currency_code == "EUR",
       google_billing_budget.monthly.amount[0].specified_amount[0].units == "200",
       toset([for rule in google_billing_budget.monthly.threshold_rules : "${rule.spend_basis}:${rule.threshold_percent}"]) == toset(["CURRENT_SPEND:0.5", "CURRENT_SPEND:0.8", "CURRENT_SPEND:1", "FORECASTED_SPEND:1"]),
-      google_billing_budget.monthly.all_updates_rule[0].disable_default_iam_recipients,
-      !google_billing_budget.monthly.all_updates_rule[0].enable_project_level_recipients,
-      google_billing_budget.monthly.all_updates_rule[0].pubsub_topic == "projects/${var.prod_project_id}/topics/billing-budget-alerts-prod",
-      google_billing_budget.monthly.all_updates_rule[0].schema_version == "1.0",
+      !google_billing_budget.monthly.all_updates_rule[0].disable_default_iam_recipients,
+      google_billing_budget.monthly.all_updates_rule[0].enable_project_level_recipients == null,
+      google_billing_budget.monthly.all_updates_rule[0].pubsub_topic == null || google_billing_budget.monthly.all_updates_rule[0].pubsub_topic == "",
       toset(google_billing_budget.monthly.all_updates_rule[0].monitoring_notification_channels) == toset([google_monitoring_notification_channel.billing_email.name]),
       google_monitoring_notification_channel.billing_email.enabled == false,
     ])
-    error_message = "Slack forwarding must preserve the existing budget and native actual/forecast thresholds while disabling default and channel email delivery."
+    error_message = "Before the verified route cutover, preserve the existing budget, native actual/forecast thresholds and default IAM notification rule; keep the real custom email channel disabled."
   }
 }
