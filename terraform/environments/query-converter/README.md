@@ -14,6 +14,24 @@ a digest enables Cloud Run and native domain mapping. The mock plans cover
 bootstrap, enabled service and rejection of mutable image tags. Mocks do not
 prove live org-policy admission, ownership, certificates or delivery.
 
+Bootstrap also enables `orgpolicy.googleapis.com` without an ingress exception.
+With an image pin, one project-level `run.allowedIngress` override replaces
+inheritance with the single allowed value `all`. Its parent/name use only the
+dedicated reporting project's numeric ID, and Cloud Run depends on this policy.
+No organization/folder, production/shared or unrelated constraints are changed.
+This is the narrow exception required for the approved direct public service;
+it creates no `allUsers` grant. The deployment principal needs permission to
+set this project policy. Removing the image later plans removal of this override
+alongside the runtime resources, restoring inherited ingress restrictions.
+See the [Cloud Run ingress constraint](https://docs.cloud.google.com/organization-policy/reference/org-policy-constraints)
+and [Terraform policy resource](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/org_policy_policy).
+
+Current mock plans create 18 resources for bootstrap and 21 for enabled
+reporting (including one explicit report-reader grant). A previously applied
+17-resource bootstrap should plan four new resources: policy API enablement,
+the project ingress override, service and domain mapping. The authenticated
+plan remains the authority for actual state; inspect every action before apply.
+
 ## Native mapping and cost
 
 `europe-west1` supports native Cloud Run domain mapping. Google issues/renews
@@ -104,8 +122,9 @@ or report-to-issue automation is provisioned.
    No Cloudflare zone/token is required here. Initialize the isolated
    query-converter prefix in the protected backend; keep tfvars private.
 2. Inspect an authenticated image-empty bootstrap plan; apply only the approved
-   saved plan. Verify domain ownership and org admission for public ingress
-   with invoker_iam_disabled=true. No allUsers IAM/organization exception exists.
+   saved plan. Verify domain ownership and inspect the dedicated project's
+   run.allowedIngress override before public ingress with
+   invoker_iam_disabled=true. No allUsers IAM or ancestor-policy change exists.
 3. Build/scan/promote the frozen app SHA from app-root Docker context with
    server/Dockerfile. The Dockerfile contains literal reviewed Go 1.27.5-bookworm and
    distroless-static-debian13 nonroot image digests, including CA certificates.

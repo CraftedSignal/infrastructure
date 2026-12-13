@@ -8,6 +8,13 @@ override_resource {
     name = "score-only-site-key"
   }
 }
+override_resource {
+  target          = google_project.reporting
+  override_during = plan
+  values = {
+    number = "987654321098"
+  }
+}
 variables {
   project_id      = "craftedsignal-converter-test"
   org_id          = "123456789012"
@@ -18,8 +25,8 @@ variables {
 run "bootstrap_keeps_reporting_disabled" {
   command = plan
   assert {
-    condition     = length(google_cloud_run_v2_service.collector) == 0 && length(google_cloud_run_domain_mapping.collector) == 0
-    error_message = "No image pin means no running endpoint or domain mapping."
+    condition     = length(google_cloud_run_v2_service.collector) == 0 && length(google_cloud_run_domain_mapping.collector) == 0 && length(google_org_policy_policy.reporting_ingress) == 0
+    error_message = "No image pin means no running endpoint, domain mapping or public-ingress exception."
   }
   assert {
     condition     = output.frontend.REPORT_ENDPOINT == "" && output.frontend.BOT_SITE_KEY == ""
@@ -35,6 +42,17 @@ run "enabled_endpoint_uses_native_mapping_and_same_site_origin" {
   assert {
     condition     = google_cloud_run_v2_service.collector[0].ingress == "INGRESS_TRAFFIC_ALL" && !google_cloud_run_v2_service.collector[0].default_uri_disabled
     error_message = "Native domain mapping requires public Cloud Run ingress with the default URI enabled."
+  }
+  assert {
+    condition = (
+      google_project_service.reporting["orgpolicy.googleapis.com"].project == var.project_id &&
+      google_org_policy_policy.reporting_ingress[0].parent == "projects/987654321098" &&
+      google_org_policy_policy.reporting_ingress[0].name == "projects/987654321098/policies/run.allowedIngress" &&
+      !google_org_policy_policy.reporting_ingress[0].spec[0].inherit_from_parent &&
+      length(google_org_policy_policy.reporting_ingress[0].spec[0].rules) == 1 &&
+      toset(google_org_policy_policy.reporting_ingress[0].spec[0].rules[0].values[0].allowed_values) == toset(["all"])
+    )
+    error_message = "Only the dedicated project's numbered run.allowedIngress policy may permit exactly all ingress; ancestor/prod/shared policies remain untouched."
   }
   assert {
     condition     = google_cloud_run_domain_mapping.collector[0].name == "query-reports.craftedsignal.io" && google_cloud_run_domain_mapping.collector[0].location == "europe-west1" && google_cloud_run_domain_mapping.collector[0].spec[0].route_name == google_cloud_run_v2_service.collector[0].name && google_cloud_run_domain_mapping.collector[0].spec[0].certificate_mode == "AUTOMATIC"

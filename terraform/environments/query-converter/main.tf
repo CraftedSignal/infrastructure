@@ -20,7 +20,7 @@ resource "google_project" "reporting" {
 }
 resource "google_project_service" "reporting" {
   for_each = toset([
-    "artifactregistry.googleapis.com", "iam.googleapis.com",
+    "artifactregistry.googleapis.com", "iam.googleapis.com", "orgpolicy.googleapis.com",
     "logging.googleapis.com", "recaptchaenterprise.googleapis.com", "run.googleapis.com",
   ])
   project            = google_project.reporting.project_id
@@ -175,5 +175,5 @@ resource "google_cloud_run_v2_service" "collector" {
       error_message = "The image must be promoted into this dedicated project's reporting repository."
     }
   }
-  depends_on = [google_project_iam_member.collector, google_logging_project_sink.reports, google_logging_project_exclusion.reports_default, google_logging_project_exclusion.request_logs]
+  depends_on = [google_project_iam_member.collector, google_logging_project_sink.reports, google_logging_project_exclusion.reports_default, google_logging_project_exclusion.request_logs, google_org_policy_policy.reporting_ingress]
 }

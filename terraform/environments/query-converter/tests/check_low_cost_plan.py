@@ -20,6 +20,19 @@ def main():
                      if change["type"].startswith("google_compute_")
                      or change["type"].startswith("cloudflare_")]
         assert not forbidden, f"Unexpected paid edge/proxy resources: {forbidden}"
+        project = next(change["change"]["after"] for change in changes
+                       if change["address"] == "google_project.reporting")
+        for change in changes:
+            if change["type"] != "google_org_policy_policy":
+                continue
+            policy = change["change"]["after"]
+            parent = f"projects/{project['number']}"
+            assert policy["parent"] == parent, "Ingress exception escaped the dedicated project"
+            assert policy["name"] == f"{parent}/policies/run.allowedIngress", "Unrelated policy changed"
+            spec = policy["spec"][0]
+            assert not spec["inherit_from_parent"]
+            assert len(spec["rules"]) == 1
+            assert spec["rules"][0]["values"][0]["allowed_values"] == ["all"]
         print(f"PASS: {len(changes)} planned resources, zero load balancer/IP/Armor/proxy resources")
 
 
