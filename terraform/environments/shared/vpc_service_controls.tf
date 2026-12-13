@@ -173,6 +173,9 @@ locals {
         }, {
         "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository"]
       })
+      permission_operations = {
+        "artifactregistry.googleapis.com" = ["artifactregistry.repositories.getIamPolicy"]
+      }
     }
     # Terraform state (craftedsignal-tfstate) and image digests live in shared.
     "terraform-prod-shared" = {
@@ -486,6 +489,13 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
                   method = method_selectors.value
                 }
               }
+              dynamic "method_selectors" {
+                for_each = try(ingress_policies.value.permission_operations[operations.key], [])
+
+                content {
+                  permission = method_selectors.value
+                }
+              }
             }
           }
         }
@@ -563,6 +573,13 @@ resource "google_access_context_manager_service_perimeter" "craftedsignal" {
 
                   content {
                     method = method_selectors.value
+                  }
+                }
+                dynamic "method_selectors" {
+                  for_each = try(ingress_policies.value.permission_operations[operations.key], [])
+
+                  content {
+                    permission = method_selectors.value
                   }
                 }
               }
