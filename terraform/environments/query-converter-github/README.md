@@ -18,22 +18,46 @@ terraform apply github.tfplan
 ```
 
 Apply is the final authorized provisioning step, not an authoring check. No
-billing/DNS input is required. The initial plan creates nine GitHub resources:
+billing/DNS input is required. The initial plan creates seven GitHub resources:
 public repository; default branch; Pages workflow mode; vulnerability alerts;
-Actions permissions; Pages environment; main deployment policy; and two public
-Actions variables. (The concrete mock count is the authority for this list.)
+Actions permissions; Pages environment; and main deployment policy. The two
+public Actions variables are omitted until both values are nonempty because
+GitHub rejects empty variable values. The enabled plan has nine resources.
 No paid cloud resources or existing prod/shared states are touched. Terraform
 auto-initializes README on main: integrate the resulting initial commit when
 pushing the app. Do not force-push over it. If the repository already exists,
 import and inspect it instead of attempting a second creation.
 
 The optional `report_endpoint` and `bot_site_key` inputs default empty. Keep them
-empty for the initial Pages deployment. After the separately reviewed paid edge
+empty for the initial Pages deployment; partial configuration also creates
+neither variable. After the separately reviewed paid edge
 in `../query-converter` has been applied and live verification passes, copy that
 root's `frontend.REPORT_ENDPOINT` and `frontend.BOT_SITE_KEY` into these inputs,
 review/apply the two public variable changes, then rebuild Pages. The public
 workflow has no GCP secrets or roles. Ordinary browser conversion works with
 reporting disabled.
+
+Repository Actions admit only `actions/checkout`, `actions/setup-node`,
+`actions/setup-go`, `actions/upload-pages-artifact`, and `actions/deploy-pages`.
+The patterns use `@*` to allow pinned commit references; the separate
+`sha_pinning_required = true` setting requires full commit SHA pins. Blanket
+GitHub-owned and verified-author admission are disabled to remain inside the
+organization's narrower selected-action policy.
+
+If the organization currently disables new Pages sites, leave that failure
+pending the separate organization-policy approval. This root does not change
+organization policy. The Actions-only repair can be reviewed and applied
+without retrying Pages:
+
+```
+terraform plan -target=github_actions_repository_permissions.converter -out=actions-repair.tfplan
+terraform show -no-color actions-repair.tfplan
+terraform apply actions-repair.tfplan
+```
+
+Targeted plans include resource dependencies, so review every action and confirm
+the existing repository is unchanged before applying the saved plan. A full
+plan remains necessary after the targeted repair and Pages policy resolution.
 
 Validation: `terraform fmt -check -recursive`, `terraform init -backend=false`,
 `terraform validate`, `terraform test`. Provider-mocked plans exercise resource
