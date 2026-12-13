@@ -199,9 +199,10 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.run_id"       = "'run_id' in assertion ? assertion.run_id : 'missing'"
   }
 
-  # Preserve the old private identity during the controlled cutover. The new
-  # private identity also retains the rebuilt snapshot's reviewed event gate.
-  attribute_condition = "assertion.repository_owner_id == '${var.github_repository_owner_id}' && assertion.ref == 'refs/heads/main' && (${join(" || ", concat([for name, id in local.effective_github_repository_ids : "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'private')"], var.infrastructure_rebuild_cutover_enabled ? ["(assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1477651392' && assertion.repository_visibility == 'private' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule'))"] : []))}) && (assertion.repository_id != '1477651392' || (attribute.run_id != 'missing' && attribute.run_id != '46638290725'))"
+  # The public error-reporting repository may publish only through its exact
+  # canonical main release workflow. Other repositories remain private; the
+  # rebuilt infrastructure identity retains its reviewed event and run gates.
+  attribute_condition = "assertion.repository_owner_id == '${var.github_repository_owner_id}' && assertion.ref == 'refs/heads/main' && (${join(" || ", concat([for name, id in local.effective_github_repository_ids : name == "CraftedSignal/error-reporting" && id == "1314699464" ? "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_owner_id == '217312886' && assertion.repository_visibility == 'public' && assertion.workflow_ref == 'CraftedSignal/error-reporting/.github/workflows/release.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch')" : "(assertion.repository == '${name}' && assertion.repository_id == '${id}' && assertion.repository_visibility == 'private')"], var.infrastructure_rebuild_cutover_enabled ? ["(assertion.repository == 'CraftedSignal/infrastructure' && assertion.repository_id == '1477651392' && assertion.repository_visibility == 'private' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule'))"] : []))}) && (assertion.repository_id != '1477651392' || (attribute.run_id != 'missing' && attribute.run_id != '46638290725'))"
 
   lifecycle {
     precondition {
