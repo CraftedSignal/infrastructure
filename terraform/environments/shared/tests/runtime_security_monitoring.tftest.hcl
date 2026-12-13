@@ -40,3 +40,9 @@ run "missing_run_alert_requires_explicit_activation" {
     error_message = "Enable the missing-run alert after the first verified status sample."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

@@ -39,3 +39,9 @@ run "terraform_can_refresh_dataset_and_organization_policy_metadata" {
     error_message = "The shared Terraform identity gets only dataset metadata and organization policy read access."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

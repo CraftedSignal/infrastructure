@@ -183,3 +183,9 @@ run "retired_platforms_remain_blocked_in_observation_mode" {
     error_message = "Retired platforms must be blocked immediately while the wider target allowlists are observed."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

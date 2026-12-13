@@ -39,3 +39,9 @@ run "ti_deploy_can_pull_only_the_shared_container_repository" {
     error_message = "TI deployment must use its dedicated production identity and read-only access to the shared image repository."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

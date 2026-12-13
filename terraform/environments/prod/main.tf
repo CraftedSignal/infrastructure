@@ -401,7 +401,6 @@ module "monitoring" {
   slack_channel                      = var.slack_channel
   slack_token                        = module.ephemeral_inputs.slack_webhook_token
   slack_token_revision               = var.slack_webhook_token_revision
-  critical_notification_channels     = [google_monitoring_notification_channel.incident_email.name]
   storage_kms_key_id                 = module.security.storage_kms_key_id
   cloudsql_max_connections           = 200
   billing_account_id                 = var.billing_account_id

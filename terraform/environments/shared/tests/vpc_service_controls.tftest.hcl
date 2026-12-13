@@ -361,3 +361,9 @@ run "feed_reader_ingress_is_exact_identity_production_get_only" {
     error_message = "The dedicated reader can only GET storage objects in production; IAM further restricts exact heads and immutable prefixes."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

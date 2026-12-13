@@ -525,6 +525,7 @@ resource "google_project_service" "billing_budgets" {
 resource "google_monitoring_notification_channel" "billing_email" {
   project      = var.project_id
   display_name = "Billing Alerts Email"
+  enabled      = false
   type         = "email"
 
   labels = {
@@ -577,6 +578,8 @@ resource "google_billing_budget" "monthly" {
     spend_basis       = "FORECASTED_SPEND"
   }
 
+  # Preserve the live notification rule until the production Slack route is
+  # deployed and verified. The final cutover is a separate reviewed source change.
   all_updates_rule {
     monitoring_notification_channels = [google_monitoring_notification_channel.billing_email.name]
     disable_default_iam_recipients   = false

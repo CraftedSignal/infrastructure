@@ -79,6 +79,15 @@ class CiRetainedInputsTest < Minitest::Test
     assert_operator drift_steps.index(network_guard), :<, drift_steps.index(drift_plan)
   end
 
+  def test_production_budget_allowlist_is_bound_for_deploy_and_drift
+    jobs = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/deploy-infra.yml")), aliases: true).fetch("jobs")
+    %w[terraform-prod drift].each do |job|
+      inputs = jobs.fetch(job).fetch("env")
+      assert_equal "${{ secrets.TF_VAR_BILLING_ACCOUNT }}", inputs["TF_VAR_billing_account_id"], "#{job} must supply the existing billing account allowlist"
+      assert_equal "${{ vars.BILLING_BUDGET_ID }}", inputs["TF_VAR_billing_budget_id"], "#{job} must supply the existing budget UUID allowlist"
+    end
+  end
+
   def test_production_master_networks_require_valid_canonical_input_without_diagnostics
     invalid = [nil, "", "not-json", "null", "{}", '[{"cidr":"0.0.0.0/0","name":"broad"}]',
                '[{"cidr":"2001:db8::/64","name":"ipv6"}]', '[{"cidr":"192.0.2.42/32"}]',

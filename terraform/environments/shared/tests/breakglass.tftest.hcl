@@ -292,10 +292,11 @@ run "organization_audit_is_retained_and_alerted_from_its_destination_bucket" {
   }
   assert {
     condition = (google_monitoring_notification_channel.breakglass[0].type == "email" &&
+      google_monitoring_notification_channel.breakglass[0].enabled == false &&
       google_monitoring_notification_channel.breakglass[0].labels.email_address == var.breakglass_alert_email &&
-      toset(google_monitoring_alert_policy.breakglass[0].notification_channels) == toset([google_monitoring_notification_channel.breakglass[0].name])
+      toset(google_monitoring_alert_policy.breakglass[0].notification_channels) == toset([data.google_monitoring_notification_channel.shared_alerts.name])
     )
-    error_message = "The recovery alert must target only its dedicated separately supplied email channel."
+    error_message = "The recovery alert must use native Slack and retain its former email channel disabled."
   }
 }
 
@@ -421,4 +422,10 @@ run "reject_alert_delivery_to_emergency_account" {
     breakglass_alert_email = "breakglass-one@craftedsignal.io"
   }
   expect_failures = [var.breakglass_alert_email]
+}
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
 }
