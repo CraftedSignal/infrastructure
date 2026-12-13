@@ -208,6 +208,7 @@ resource "google_monitoring_notification_channel" "breakglass" {
   count        = local.breakglass_enabled ? 1 : 0
   project      = var.project_id
   display_name = "Emergency identity activity email"
+  enabled      = false
   type         = "email"
   labels       = { email_address = var.breakglass_alert_email }
 
@@ -220,7 +221,7 @@ resource "google_monitoring_alert_policy" "breakglass" {
   display_name          = "Emergency account sign-in or activity requires review"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [google_monitoring_notification_channel.breakglass[0].name]
+  notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
 
   conditions {
     display_name = "Any emergency actor, delegated actor or IAM member-change event"

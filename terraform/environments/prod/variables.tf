@@ -144,7 +144,7 @@ variable "feed_notifier_service_url" {
 variable "error_reporting_container_image" {
   description = "Artifact Registry image URI for the error-reporting ingestor"
   type        = string
-  default     = "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function@sha256:7d3fd861b5b3d8ff699dd26d8f3cef9eacbfb36f3e64bb0ac2a381b062ad09d9"
+  default     = "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function@sha256:ed884c6231334e09b954d0af6c4a53b68afc516cad76911091a34580ef48d77a"
 }
 
 # --- downloads inputs ---------------------------------------------------------
@@ -299,7 +299,7 @@ variable "application_encryption" {
 }
 
 variable "billing_account_id" {
-  description = "GCP billing account ID for budget alerts (empty string disables budgets)"
+  description = "Existing GCP billing account ID allowlisted by the budget Slack handler. Required for production deployment."
   type        = string
   default     = ""
 }
@@ -357,4 +357,10 @@ variable "enable_downloads" {
   description = "Enable the download gate after its GitHub Apps and private credentials are provisioned."
   type        = bool
   default     = false
+}
+
+variable "billing_budget_id" {
+  description = "UUID of the existing monthly billing budget allowlisted by the Slack handler. Configure through deployment inputs."
+  type        = string
+  default     = ""
 }

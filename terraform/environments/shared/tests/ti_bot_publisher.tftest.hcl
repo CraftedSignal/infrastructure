@@ -63,3 +63,9 @@ run "ti_publisher_is_repository_scoped_and_keyless" {
     error_message = "TI publishing must use its dedicated main-only identity with one repository writer grant, independent of Terraform/state/KMS administration."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

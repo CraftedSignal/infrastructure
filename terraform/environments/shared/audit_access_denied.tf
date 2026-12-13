@@ -1,8 +1,3 @@
-data "google_monitoring_notification_channel" "shared_alerts" {
-  project      = var.project_id
-  display_name = "Slack (#alerts-shared)"
-}
-
 resource "google_monitoring_alert_policy" "audit_access_denied" {
   project               = var.project_id
   display_name          = "Audited Access Denied (shared)"

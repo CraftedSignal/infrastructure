@@ -317,7 +317,7 @@ resource "google_monitoring_alert_policy" "state_bucket_non_terraform_access" {
   display_name          = "Unexpected Terraform state bucket access"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [google_monitoring_notification_channel.billing_email.name]
+  notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
 
   conditions {
     display_name = "Data access by an unexpected principal"
@@ -359,7 +359,7 @@ resource "google_monitoring_alert_policy" "state_bucket_security_changes" {
   display_name          = "Terraform state bucket or Storage Admin security changed"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [google_monitoring_notification_channel.billing_email.name]
+  notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
 
   conditions {
     display_name = "Bucket lifecycle/IAM or project Storage Admin policy operation"

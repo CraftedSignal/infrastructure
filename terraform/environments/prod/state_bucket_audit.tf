@@ -147,7 +147,7 @@ resource "google_monitoring_alert_policy" "state_bucket_unexpected_access" {
   display_name          = "Unexpected production Terraform state access"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [module.monitoring.slack_notification_channel_id, google_monitoring_notification_channel.incident_email.name]
+  notification_channels = [module.monitoring.slack_notification_channel_id]
 
   conditions {
     display_name = "Data access by a non-production Terraform identity"
@@ -189,7 +189,7 @@ resource "google_monitoring_alert_policy" "state_bucket_security_changes" {
   display_name          = "Production Terraform state audit configuration changed"
   combiner              = "OR"
   enabled               = true
-  notification_channels = [module.monitoring.slack_notification_channel_id, google_monitoring_notification_channel.incident_email.name]
+  notification_channels = [module.monitoring.slack_notification_channel_id]
 
   conditions {
     display_name = "State-bucket IAM or audit configuration change"

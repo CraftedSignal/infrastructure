@@ -14,6 +14,12 @@ module "error_reporting" {
   rate_limit_per_minute        = 60
   max_instances                = 10
 
+  budget_notifications = {
+    billing_account_id           = var.billing_account_id
+    budget_id                    = var.billing_budget_id
+    configurator_service_account = "sa-terraform-shared@${var.shared_project_id}.iam.gserviceaccount.com"
+  }
+
   secret_rotation_topic     = "projects/${var.project_id}/topics/secret-rotation-prod"
   secret_rotation_next_time = local.secret_rotation_next_time
 

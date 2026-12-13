@@ -39,3 +39,9 @@ run "reject_invalid_billing_contact" {
   plan_options { target = [google_monitoring_notification_channel.billing_email] }
   expect_failures = [var.billing_alert_email]
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

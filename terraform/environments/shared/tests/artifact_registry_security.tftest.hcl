@@ -298,3 +298,9 @@ run "reject_cutover_with_changed_organization" {
   plan_options { target = [google_iam_workload_identity_pool_provider.github] }
   expect_failures = [google_iam_workload_identity_pool_provider.github]
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}

@@ -80,3 +80,9 @@ run "explicit_enable_keeps_exact_public_trust" {
     error_message = "Enabling the separate provider must retain public-only and PR-deny trust."
   }
 }
+
+# Model an already-authenticated native channel; credentials stay outside CI.
+override_data {
+  target = data.google_monitoring_notification_channel.shared_alerts
+  values = { enabled = true }
+}
