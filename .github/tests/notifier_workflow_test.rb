@@ -46,7 +46,16 @@ class NotifierWorkflowTest < Minitest::Test
     path = File.join(ROOT, '.github/scripts/notifier-verify.sh')
     assert File.exist?(path)
     script = File.read(path)
-    %w[UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --ignore-unfixed=false --scanners=vuln,secret --config=/dev/null --ignorefile=/dev/null --secret-config=/dev/null govulncheck syft].each { |value| assert_includes script, value }
+    %w[UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --ignore-unfixed=false --scanners=vuln,secret --config=/dev/null --ignorefile=/dev/null govulncheck syft].each { |value| assert_includes script, value }
+    # Trivy and Syft both refuse /dev/null as a configuration file, so the gate
+    # could never pass. Each gets an empty configuration that the gate writes
+    # itself: every built-in rule stays on and no workspace file is consulted.
+    assert_includes script, %q(printf '{}\n' > "$work/trivy-secret.yaml")
+    assert_includes script, %q(printf '{}\n' > "$work/syft.yaml")
+    assert_includes script, '--secret-config="$work/trivy-secret.yaml"'
+    assert_includes script, '--config="$work/syft.yaml"'
+    refute_includes script, '--secret-config=/dev/null'
+    refute_match(/syft scan[^\n]*--config=\/dev\/null/, script)
     assert_includes script, '> "$work/scan.log" 2>&1'
     assert_includes script, 'notifier-artifact.py'
     refute_match(/upload-artifact|docker run|podman|cloud-build|gcloud builds/, script)
