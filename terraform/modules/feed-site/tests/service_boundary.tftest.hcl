@@ -6,6 +6,7 @@ variables {
   runtime_service_account_email   = "threat-feed-site@craftedsignal-test.iam.gserviceaccount.com"
   publisher_service_account_email = "threat-feed-site-publisher@craftedsignal-test.iam.gserviceaccount.com"
   security_policy_id              = "projects/craftedsignal-test/global/securityPolicies/waf"
+  scanner_service_account_email   = "sa-runtime-security@craftedsignal-shared-test.iam.gserviceaccount.com"
 }
 
 run "bootstrap_only_prepares_registry_and_both_dns_certificates" {
@@ -48,5 +49,22 @@ run "reviewed_image_is_behind_waf_and_scoped_release_identity" {
       google_service_account_iam_member.publisher_act_as.member == "serviceAccount:threat-feed-site-publisher@craftedsignal-test.iam.gserviceaccount.com"
     )
     error_message = "The publisher can update only its service and impersonate only its runtime identity."
+  }
+}
+
+run "runtime_scanner_can_pull_the_served_image_read_only" {
+  command = plan
+  override_resource {
+    target          = google_artifact_registry_repository.site
+    override_during = plan
+    values          = { name = "projects/craftedsignal-test/locations/europe-west1/repositories/feed-site" }
+  }
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.scanner.role == "roles/artifactregistry.reader" &&
+      google_artifact_registry_repository_iam_member.scanner.member == "serviceAccount:sa-runtime-security@craftedsignal-shared-test.iam.gserviceaccount.com" &&
+      google_artifact_registry_repository_iam_member.scanner.repository == "projects/craftedsignal-test/locations/europe-west1/repositories/feed-site"
+    )
+    error_message = "The runtime scanner must be able to read the site image repository, and only read it, or every scan reports this image as unscanned."
   }
 }
