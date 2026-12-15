@@ -23,7 +23,7 @@ spec:
         app.kubernetes.io/name: ti-bot
         app.kubernetes.io/version: "5045a11734e68eb7b37ef8cbba96788c6cfce5fb"
       annotations:
-        threat-bot.craftedsignal.io/config-sha256: "3eb267aa70e98922b4fcafc441cb611fd42280e8e983e63159daad596b8d0fb3"
+        threat-bot.craftedsignal.io/config-sha256: "2557d7f8a57fa3edc45868c9cf8beb5f8a730c41af9feaf2a641a08959f9ac99"
     spec:
       serviceAccountName: ti-bot
       automountServiceAccountToken: false
