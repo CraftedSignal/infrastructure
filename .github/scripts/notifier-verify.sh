@@ -20,16 +20,21 @@ work=Path(sys.argv[1])
 if work.joinpath('trivy-version.txt').read_text().splitlines()[0] != 'Version: 0.77.0': raise SystemExit(1)
 if json.loads(work.joinpath('syft-version.json').read_text())['version'] != '1.57.2': raise SystemExit(1)
 PY
+  # Trivy's secret scanner and Syft refuse /dev/null as a configuration file.
+  # Each gets an empty configuration written here: every built-in rule stays
+  # on, and no file from the workspace can take its place.
+  printf '{}\n' > "$work/trivy-secret.yaml" || exit $?
+  printf '{}\n' > "$work/syft.yaml" || exit $?
   # Isolated new cache forces a current database fetch. Explicit flags prevent
   # .trivyignore/config defaults from suppressing unfixed or low-risk findings.
   trivy image --input "$work/new" --cache-dir "$work/trivy-cache" \
-    --config=/dev/null --ignorefile=/dev/null --secret-config=/dev/null \
+    --config=/dev/null --ignorefile=/dev/null --secret-config="$work/trivy-secret.yaml" \
     --scanners=vuln,secret --image-config-scanners=secret --pkg-types=os,library \
     --severity=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --ignore-unfixed=false \
     --skip-db-update=false --list-all-pkgs=true --format=json --exit-code=1 \
     --output "$work/trivy.json" || exit $?
   govulncheck -mode=binary -scan=symbol -json "$work/feed-notifier" > "$work/govulncheck.json" || exit $?
-  SYFT_CHECK_FOR_APP_UPDATE=false syft scan --config=/dev/null --from=oci-dir \
+  SYFT_CHECK_FOR_APP_UPDATE=false syft scan --config="$work/syft.yaml" --from=oci-dir \
     --scope=squashed "$work/new" --output "spdx-json=$work/sbom.spdx.json" || exit $?
   python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-artifact.py" reports "$work" || exit $?
 ) > "$work/scan.log" 2>&1; then

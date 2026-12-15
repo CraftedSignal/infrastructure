@@ -18,10 +18,17 @@ import struct
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 
 RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-8e5ce59.json').read_text())
 MAX_BLOB = 256 * 1024 * 1024
+GO_VULNDB = 'https://vuln.go.dev'
+# govulncheck reads the live database on every run and reports only when its
+# content last changed. That happens when a report is published, not on a
+# schedule, so several quiet days are normal. The bound only rejects a
+# database that has plainly stopped moving.
+GO_VULNDB_MAX_AGE = 30 * 86400
 
 
 def require(condition):
@@ -117,9 +124,27 @@ def inspect(layout, digest, candidate):
     return assets, config, binary, manifest['config']['digest']
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        raise ValueError('registry redirects not permitted')
+BLOB_REQUEST = re.compile(r'/v2/([a-z0-9-]+)/([a-z0-9._-]+)/[a-z0-9._/-]+/blobs/sha256:[0-9a-f]{64}')
+BLOB_DOWNLOAD = re.compile(r'/artifacts-downloads/namespaces/([a-z0-9-]+)/repositories/([a-z0-9._-]+)/downloads/[A-Za-z0-9_-]+')
+
+
+class RegistryRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow only Artifact Registry's own blob download redirect.
+
+    The registry answers a request for a larger blob with one 302 to a
+    short-lived download path on the same host, for the same repository. That
+    path needs no credential, so the bearer token goes to the registry API
+    only and the followed request cannot redirect again. Every blob is still
+    checked against the digest and size in the verified manifest."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        source, target = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        blob, download = BLOB_REQUEST.fullmatch(source.path), BLOB_DOWNLOAD.fullmatch(target.path)
+        if not (code == 302 and req.has_header('Authorization') and blob and download
+                and source.scheme == target.scheme == 'https' and source.netloc == target.netloc
+                and blob.groups() == download.groups() and not target.query and not target.fragment):
+            raise ValueError('registry redirect not permitted')
+        return urllib.request.Request(newurl, method='GET')
 
 
 def fetch_layout(layout, digest):
@@ -128,7 +153,7 @@ def fetch_layout(layout, digest):
     token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], stderr=subprocess.DEVNULL, text=True).strip()
     require(token and '\n' not in token)
     host, repository = RELEASE['image'].split('/', 1)
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = urllib.request.build_opener(RegistryRedirect)
     def fetch(path):
         request = urllib.request.Request('https://' + host + '/v2/' + repository + '/' + path,
             headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'})
@@ -195,6 +220,7 @@ def verify_govuln(values):
     config = configs[0]
     require(config.get('scanner_name') == 'govulncheck' and config.get('scanner_version') == 'v1.11.0'
             and config.get('scan_mode') == 'binary' and config.get('scan_level') == 'symbol')
+    require(config.get('db') == GO_VULNDB)
     require(sboms[0].get('go_version') == RELEASE['go_version'] and sboms[0].get('modules'))
 
 
@@ -252,7 +278,7 @@ def main():
         require(identity['digest'] == RELEASE['digest'] and identity['binary'] == RELEASE['binary_sha256'])
         verify_trivy(json.loads((work / 'trivy.json').read_text()), identity['config'])
         values = json_stream((work / 'govulncheck.json').read_text()); verify_govuln(values)
-        fresh(next(v['config']['db_last_modified'] for v in values if 'config' in v), 172800)
+        fresh(next(v['config']['db_last_modified'] for v in values if 'config' in v), GO_VULNDB_MAX_AGE)
         metadata = json.loads((work / 'trivy-cache/db/metadata.json').read_text())
         require(metadata['Version'] == 2)
         fresh(metadata['UpdatedAt'], 172800); fresh(metadata['DownloadedAt'], 3600)

@@ -20,6 +20,53 @@ class NotifierArtifactTest(unittest.TestCase):
         self.assertIsNotNone(self.module, 'artifact gate must exist')
         return self.module
 
+    def test_only_the_registry_download_redirect_is_followed_and_without_credentials(self):
+        m = self.module
+        import urllib.request
+        host = 'https://europe-west1-docker.pkg.dev'
+        blob = host + '/v2/project/repository/image/blobs/sha256:' + 'a' * 64
+        download = host + '/artifacts-downloads/namespaces/project/repositories/repository/downloads/opaque'
+        def redirect(origin, target, code=302, authorized=True):
+            request = urllib.request.Request(origin, headers={'Authorization': 'Bearer secret'} if authorized else {})
+            return m.RegistryRedirect().redirect_request(request, None, code, 'Found', {}, target)
+
+        followed = redirect(blob, download)
+        self.assertEqual(followed.full_url, download)
+        self.assertEqual(followed.get_method(), 'GET')
+        self.assertEqual(dict(followed.header_items()), {})
+        self.assertIsNone(followed.data)
+
+        rejected = {
+            'another host': (blob, 'https://example.com/artifacts-downloads/x'),
+            'host suffix': (blob, host + '.example.com/artifacts-downloads/x'),
+            'user info': (blob, 'https://user@europe-west1-docker.pkg.dev/artifacts-downloads/x'),
+            'another port': (blob, host + ':8443/artifacts-downloads/x'),
+            'plain http': (blob, 'http://europe-west1-docker.pkg.dev/artifacts-downloads/x'),
+            'another path': (blob, host + '/v2/project/repository/image/blobs/sha256:' + 'b' * 64),
+            'prefix lookalike': (blob, host + '/artifacts-downloads-other/x'),
+            'another project': (blob, download.replace('namespaces/project/', 'namespaces/other/')),
+            'another repository': (blob, download.replace('repositories/repository/', 'repositories/other/')),
+            'extra segment': (blob, download + '/more'),
+            'path traversal': (blob, host + '/artifacts-downloads/../v2/x'),
+            'encoded traversal': (blob, host + '/artifacts-downloads/%2e%2e/v2/x'),
+            'query': (blob, download + '?alt=media'),
+            'fragment': (blob, download + '#part'),
+            'manifest request': (host + '/v2/project/repository/image/manifests/sha256:' + 'a' * 64, download),
+            'token request': (host + '/v2/token', download),
+            'plain http origin': (blob.replace('https://', 'http://'), download),
+        }
+        for name, (origin, target) in rejected.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                redirect(origin, target)
+        for code in (301, 303, 307, 308):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                redirect(blob, download, code=code)
+        # The followed request carries no credentials, and it may not redirect again.
+        with self.assertRaises(ValueError):
+            redirect(download, download, authorized=False)
+        with self.assertRaises(ValueError):
+            redirect(blob, download, authorized=False)
+
     def test_tar_safety_and_duplicate_paths(self):
         api = self.api()
         for name, kind, link, mode in (('../escape', tarfile.REGTYPE, '', 0o644),
@@ -57,10 +104,29 @@ class NotifierArtifactTest(unittest.TestCase):
 
     def test_govulncheck_must_have_config_sbom_and_no_findings(self):
         api = self.api()
-        values = [{'config': {'scanner_name': 'govulncheck', 'scanner_version': 'v1.11.0', 'scan_mode': 'binary', 'scan_level': 'symbol', 'db_last_modified': '2026-12-11T21:51:05Z'}}, {'SBOM': {'go_version': 'go1.27.5', 'modules': [{'path': 'stdlib'}]}}]
+        values = [{'config': {'scanner_name': 'govulncheck', 'scanner_version': 'v1.11.0', 'scan_mode': 'binary', 'scan_level': 'symbol', 'db': 'https://vuln.go.dev', 'db_last_modified': '2026-12-11T21:51:05Z'}}, {'SBOM': {'go_version': 'go1.27.5', 'modules': [{'path': 'stdlib'}]}}]
         api.verify_govuln(values)
         for bad in ([], values[1:], values + [{'finding': {}}], values + [{'error': 'failure'}]):
             with self.assertRaises(ValueError): api.verify_govuln(bad)
+        # The scan must have read the official live database, not a mirror or file.
+        for source in (None, '', 'https://example.com', 'file:///tmp/vulndb', 'https://vuln.go.dev/'):
+            other = copy.deepcopy(values)
+            if source is None: del other[0]['config']['db']
+            else: other[0]['config']['db'] = source
+            with self.subTest(source=source), self.assertRaises(ValueError): api.verify_govuln(other)
+
+    def test_go_vulnerability_database_age_is_a_sanity_bound(self):
+        api = self.api()
+        import datetime
+        def modified(days):
+            return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).isoformat()
+        # The database changes only when a report is published; four quiet
+        # days are normal and must not block a release.
+        api.fresh(modified(4), api.GO_VULNDB_MAX_AGE)
+        api.fresh(modified(29), api.GO_VULNDB_MAX_AGE)
+        for days in (31, 400, -1):
+            with self.subTest(days=days), self.assertRaises(ValueError): api.fresh(modified(days), api.GO_VULNDB_MAX_AGE)
+        self.assertEqual(api.GO_VULNDB_MAX_AGE, 30 * 86400)
 
     def test_sbom_requires_packages_manifest_and_exact_executable_hash(self):
         api = self.api()
