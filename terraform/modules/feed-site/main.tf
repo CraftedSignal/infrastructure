@@ -8,6 +8,7 @@ variable "project_id" { type = string }
 variable "region" { type = string }
 variable "runtime_service_account_email" { type = string }
 variable "publisher_service_account_email" { type = string }
+variable "scanner_service_account_email" { type = string }
 variable "security_policy_id" { type = string }
 variable "image" {
   type    = string
@@ -38,6 +39,16 @@ resource "google_artifact_registry_repository_iam_member" "publisher" {
   repository = google_artifact_registry_repository.site.name
   role       = "roles/artifactregistry.writer"
   member     = "serviceAccount:${var.publisher_service_account_email}"
+}
+
+# The runtime security scan pulls the exact served image. Without read access
+# it reports the image as unscanned and every scheduled scan fails.
+resource "google_artifact_registry_repository_iam_member" "scanner" {
+  project    = var.project_id
+  location   = var.region
+  repository = google_artifact_registry_repository.site.name
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${var.scanner_service_account_email}"
 }
 
 # Prepare both host certificates before attaching a map. Certificate maps take

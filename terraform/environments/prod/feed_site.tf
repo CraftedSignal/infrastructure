@@ -24,6 +24,7 @@ module "feed_site" {
   image                           = var.feed_site_image
   runtime_service_account_email   = module.threat_feed_storage.site_runtime_service_account_email
   publisher_service_account_email = module.threat_feed_storage.site_publisher_service_account_email
+  scanner_service_account_email   = "sa-runtime-security@${var.shared_project_id}.iam.gserviceaccount.com"
   security_policy_id              = module.shared_waf.security_policy_id
 }
 
