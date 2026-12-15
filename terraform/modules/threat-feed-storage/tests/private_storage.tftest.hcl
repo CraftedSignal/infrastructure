@@ -110,3 +110,57 @@ run "repository_rename_keeps_existing_bindings_in_place" {
     error_message = "The retained threat-feed-live bindings must stay unreachable: the provider may admit only CraftedSignal/threat-feed."
   }
 }
+
+# The publisher removes feed objects that the published tree stopped
+# referencing. It gets exactly two permissions for that and nothing else:
+# listing, which Cloud Storage can only grant for a whole bucket, and deletion,
+# which stays confined to the feed-object prefix.
+run "publisher_prunes_only_feed_objects" {
+  command = plan
+
+  assert {
+    condition = (
+      toset(google_project_iam_custom_role.object_lister.permissions) == toset(["storage.objects.list"]) &&
+      toset(google_project_iam_custom_role.object_pruner.permissions) == toset(["storage.objects.delete"]) &&
+      google_project_iam_custom_role.object_lister.role_id == "threatFeedObjectLister" &&
+      google_project_iam_custom_role.object_pruner.role_id == "threatFeedObjectPruner"
+    )
+    error_message = "Pruning roles must carry one permission each: reading, creating or changing objects is granted elsewhere or not at all."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.publisher_prune.member == "serviceAccount:ti-bot@craftedsignal-test.iam.gserviceaccount.com" &&
+      google_storage_bucket_iam_member.publisher_prune.role == "projects/craftedsignal-test/roles/threatFeedObjectPruner" &&
+      google_storage_bucket_iam_member.publisher_prune.condition[0].expression == "resource.name.startsWith('projects/_/buckets/craftedsignal-test-threat-feed-bundles/objects/objects/sha256/')"
+    )
+    error_message = "Only the runtime publisher may delete, and only below the feed-object prefix: site snapshots must stay out of reach."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.publisher_list.member == "serviceAccount:ti-bot@craftedsignal-test.iam.gserviceaccount.com" &&
+      google_storage_bucket_iam_member.publisher_list.role == "projects/craftedsignal-test/roles/threatFeedObjectLister" &&
+      length(google_storage_bucket_iam_member.publisher_list.condition) == 0
+    )
+    error_message = "Listing is checked on the bucket, so a condition on object names would deny every list request."
+  }
+
+  assert {
+    condition = (
+      toset([for binding in google_storage_bucket_iam_member.publisher : binding.role]) == toset(["roles/storage.objectCreator", "roles/storage.objectViewer"]) &&
+      google_storage_bucket_iam_member.reader.role == "roles/storage.objectViewer" &&
+      toset([for binding in google_storage_bucket_iam_member.site_publisher : binding.role]) == toset(["roles/storage.objectCreator", "roles/storage.objectViewer"])
+    )
+    error_message = "No other binding may change: the release reader and the site build identity never delete or list beyond what they had."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.bundles.soft_delete_policy[0].retention_duration_seconds >= 604800 &&
+      google_storage_bucket.bundles.versioning[0].enabled &&
+      length(google_storage_bucket.bundles.lifecycle_rule) == 0
+    )
+    error_message = "A pruned object must stay restorable for at least seven days, and nothing but the reference-aware pruner may remove feed objects."
+  }
+}
