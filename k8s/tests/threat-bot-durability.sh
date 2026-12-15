@@ -76,12 +76,17 @@ config = YAML.safe_load(configmap.fetch("data").fetch("config.yaml"))
 assert_equal(config.dig("db", "path"), "/app/data/data.db", "existing database path")
 assert_equal(config.dig("publish", "site_url"), "https://feed.craftedsignal.io", "explicit site URL")
 assert_equal(config.dig("publish", "repo_slug"), "CraftedSignal/threat-feed", "existing publication destination")
+# Encrypted payloads and STIX must go to the object bucket; Git keeps only small
+# pointer files. Writing them inline filled the previous repository to
+# GitHub's size quota and stopped the feed on 2026-12-11.
+assert_equal(config.dig("publish", "object_bucket"), "craftedsignal-prod-threat-feed-bundles", "feed payloads stay out of Git history")
+assert_equal(config.dig("publish", "object_prefix"), "objects/sha256", "feed payload object prefix")
 assert_equal(config.dig("publish", "branch"), "main", "explicit publication branch")
 assert_equal(config.dig("publish", "author_name"), "threat-bot", "canonical commit author")
 assert_equal(config.dig("publish", "author_email"), "threat-bot@users.noreply.github.com", "explicit neutral commit email")
 assert_equal(config.dig("publish", "feed_public_key"), "b66bb907fac442dc7a58f16f69efb96b27e6d657d6985f04666371324c17afe0", "existing public wrapping key")
 assert_equal(config.dig("github", "app_id"), 2898077, "existing App identity")
-assert_equal(config.dig("github", "installation_id"), 111055407, "existing installation identity")
+assert_equal(config.dig("github", "installation_id"), 193173556, "current installation identity")
 assert_equal(config.dig("llm", "batch", "bucket"), "craftedsignal-prod-ti-bot-batch", "existing batch bucket")
 
 record = JSON.parse(File.read(File.join(root, "k8s/threat-bot/release-prod.json")))

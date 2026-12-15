@@ -23,12 +23,14 @@ data:
 
     github:
       app_id: 2898077
-      installation_id: 111055407
+      installation_id: 193173556
       private_key_path: /app/secrets/github-app-key.pem
 
     publish:
       cache_dir: /app/cache/publisher
       repo_slug: CraftedSignal/threat-feed
+      object_bucket: craftedsignal-prod-threat-feed-bundles
+      object_prefix: objects/sha256
       site_url: https://feed.craftedsignal.io
       branch: main
       author_name: threat-bot

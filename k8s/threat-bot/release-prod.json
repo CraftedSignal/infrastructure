@@ -1,9 +1,9 @@
 {
-  "config_sha256": "3eb267aa70e98922b4fcafc441cb611fd42280e8e983e63159daad596b8d0fb3",
+  "config_sha256": "2557d7f8a57fa3edc45868c9cf8beb5f8a730c41af9feaf2a641a08959f9ac99",
   "configuration": {
     "path": "k8s/threat-bot/configmap.yaml",
     "repository": "CraftedSignal/infrastructure",
-    "revision": "e79cb1f366095dc82ab4193fbcfc0400158a69ae"
+    "revision": "e54922cd2473925db0ac769ce2a4d33167334efa"
   },
   "image": {
     "digest": "sha256:4d31f62cec427c992201dbd1b203abdd5056a14c0048da63263f9b8478aa8a82",
@@ -28,7 +28,7 @@
   },
   "validator": {
     "repository": "CraftedSignal/infrastructure",
-    "run_id": "49124059861",
-    "sha": "e79cb1f366095dc82ab4193fbcfc0400158a69ae"
+    "run_id": "49516126820",
+    "sha": "446200c2bde3591cd2909d18ab3edde88d595a8b"
   }
 }
