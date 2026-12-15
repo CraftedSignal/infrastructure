@@ -174,8 +174,11 @@ resource "google_logging_metric" "cloud_armor_blocks" {
 # TI-BOT LOG-BASED METRICS
 ################################################################################
 
-# Log-based metric: Threat Bot bundle flush events
-# Counts successful bundle flushes for the no-briefs-in-24h alert.
+# Log-based metric: Threat Bot completed publications
+# Counts completed publications for the no-briefs-in-24h alert. Threat Bot logs
+# "segmented flush complete" for a segmented publication and "bundle flushed"
+# for a single-bundle one. Both must match: the absence alert can only fire for
+# a metric that has received points.
 resource "google_logging_metric" "ti_bot_bundle_flush" {
   name    = "ti_bot_bundle_flush_${var.environment}"
   project = var.project_id
@@ -183,7 +186,7 @@ resource "google_logging_metric" "ti_bot_bundle_flush" {
     resource.type="k8s_container"
     AND resource.labels.namespace_name="ti-bot"
     AND resource.labels.container_name="ti-bot"
-    AND jsonPayload.msg="bundle flushed"
+    AND (jsonPayload.msg="segmented flush complete" OR jsonPayload.msg="bundle flushed")
   EOT
 
   metric_descriptor {

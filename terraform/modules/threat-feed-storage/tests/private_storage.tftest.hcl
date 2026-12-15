@@ -50,8 +50,8 @@ run "github_reader_trust_is_immutable_and_release_only" {
   }
   assert {
     condition = (
-      google_service_account_iam_member.release[0].role == "roles/iam.workloadIdentityUser" &&
-      endswith(google_service_account_iam_member.release[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main")
+      google_service_account_iam_member.release_threat_feed[0].role == "roles/iam.workloadIdentityUser" &&
+      endswith(google_service_account_iam_member.release_threat_feed[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main")
     )
     error_message = "Release may impersonate only the dedicated reader."
   }
@@ -61,7 +61,13 @@ run "unconfigured_repository_never_trusts_github" {
   command = plan
   variables { github_repository_id = "" }
   assert {
-    condition     = length(google_iam_workload_identity_pool_provider.github) == 0 && length(google_service_account_iam_member.release) == 0 && length(google_service_account_iam_member.site_publish) == 0
+    condition = (
+      length(google_iam_workload_identity_pool_provider.github) == 0 &&
+      length(google_service_account_iam_member.release) == 0 &&
+      length(google_service_account_iam_member.site_publish) == 0 &&
+      length(google_service_account_iam_member.release_threat_feed) == 0 &&
+      length(google_service_account_iam_member.site_publish_threat_feed) == 0
+    )
     error_message = "No GitHub trust may exist until the immutable repository ID is supplied."
   }
 }
@@ -73,8 +79,34 @@ run "site_publisher_reads_segments_but_only_creates_snapshots" {
       google_storage_bucket_iam_member.site_publisher["roles/storage.objectCreator"].condition[0].expression == local.site_condition &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/objects/sha256/") &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/site-snapshots/") &&
-      endswith(google_service_account_iam_member.site_publish[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main")
+      endswith(google_service_account_iam_member.site_publish_threat_feed[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main")
     )
     error_message = "Site build may read immutable feed objects, but object creation stays exclusively with the runtime publisher and snapshot creation stays with the build identity."
+  }
+}
+
+# Production plans may not delete or replace a managed resource, and an IAM
+# member cannot change in place. The bindings Terraform created while the
+# repository was named threat-feed-live therefore keep their exact members, and
+# the provider condition is what stops that name from ever being admitted.
+run "repository_rename_keeps_existing_bindings_in_place" {
+  command = plan
+
+  assert {
+    condition = (
+      endswith(google_service_account_iam_member.release[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main") &&
+      endswith(google_service_account_iam_member.site_publish[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main") &&
+      google_service_account_iam_member.release[0].role == "roles/iam.workloadIdentityUser" &&
+      google_service_account_iam_member.site_publish[0].role == "roles/iam.workloadIdentityUser"
+    )
+    error_message = "The bindings recorded in production state must stay byte-identical; a changed member is a replacement, which the production plan safety check rejects."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_iam_workload_identity_pool_provider.github[0].attribute_condition, "assertion.repository == 'CraftedSignal/threat-feed' &&") &&
+      !strcontains(google_iam_workload_identity_pool_provider.github[0].attribute_condition, "threat-feed-live")
+    )
+    error_message = "The retained threat-feed-live bindings must stay unreachable: the provider may admit only CraftedSignal/threat-feed."
   }
 }

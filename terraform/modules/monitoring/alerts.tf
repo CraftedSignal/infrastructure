@@ -2816,7 +2816,7 @@ resource "google_monitoring_alert_policy" "ti_bot_errors" {
 }
 
 # Alert: Threat Bot no new briefs published in 24h
-# Fires when no "bundle flushed" log entry is seen for 24h, indicating
+# Fires when no completed publication is logged for 24h, indicating
 # the pipeline is not producing actionable threat intelligence.
 resource "google_monitoring_alert_policy" "ti_bot_no_briefs" {
   display_name = "TI-Bot No New Briefs in 24h (${var.environment})"

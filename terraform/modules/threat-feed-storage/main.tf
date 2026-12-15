@@ -19,8 +19,11 @@ variable "github_repository_id" {
 locals {
   release_workflow = "CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main"
   site_workflow    = "CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main"
-  object_condition = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/objects/sha256/')"
-  site_condition   = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/site-snapshots/')"
+  # The repository was named threat-feed-live when Terraform first bound it.
+  legacy_release_workflow = "CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main"
+  legacy_site_workflow    = "CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"
+  object_condition        = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/objects/sha256/')"
+  site_condition          = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/site-snapshots/')"
 }
 
 # Private immutable objects include encrypted bundle segments, already-public
@@ -121,7 +124,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   }
 }
 
-resource "google_service_account_iam_member" "release" {
+resource "google_service_account_iam_member" "release_threat_feed" {
   count              = var.github_repository_id != "" ? 1 : 0
   service_account_id = google_service_account.reader.name
   role               = "roles/iam.workloadIdentityUser"
@@ -129,11 +132,33 @@ resource "google_service_account_iam_member" "release" {
   depends_on         = [google_iam_workload_identity_pool_provider.github]
 }
 
-resource "google_service_account_iam_member" "site_publish" {
+resource "google_service_account_iam_member" "site_publish_threat_feed" {
   count              = var.github_repository_id != "" ? 1 : 0
   service_account_id = google_service_account.site_publisher.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.site_workflow}"
+  depends_on         = [google_iam_workload_identity_pool_provider.github]
+}
+
+# Bindings from before the repository was renamed to threat-feed. An IAM member
+# cannot change in place, so renaming these would be a replacement, and the
+# production plan safety check rejects every delete or replacement. They grant
+# nothing: the provider condition above admits only CraftedSignal/threat-feed,
+# so no token can carry a threat-feed-live workflow_ref. Removing them is an
+# intentional destruction and needs its own reviewed safety-policy change.
+resource "google_service_account_iam_member" "release" {
+  count              = var.github_repository_id != "" ? 1 : 0
+  service_account_id = google_service_account.reader.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.legacy_release_workflow}"
+  depends_on         = [google_iam_workload_identity_pool_provider.github]
+}
+
+resource "google_service_account_iam_member" "site_publish" {
+  count              = var.github_repository_id != "" ? 1 : 0
+  service_account_id = google_service_account.site_publisher.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.legacy_site_workflow}"
   depends_on         = [google_iam_workload_identity_pool_provider.github]
 }
 
