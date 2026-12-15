@@ -34,7 +34,7 @@ variable "report_domain" {
 variable "container_image" {
   type        = string
   default     = ""
-  description = "Empty bootstraps project, registry and private logs only. Set an Artifact Registry sha256 digest to enable direct Cloud Run and native domain mapping. Terraform owns this pin."
+  description = "Empty bootstraps project, registry, private report objects and metadata logs. Set an Artifact Registry sha256 digest to enable direct Cloud Run and native domain mapping. Terraform owns this pin."
   validation {
     condition     = var.container_image == "" || can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/[a-z0-9-]+/query-converter-reports/collector@sha256:[0-9a-f]{64}$", var.container_image))
     error_message = "Use an immutable Artifact Registry collector image digest, never a tag."
@@ -43,9 +43,12 @@ variable "container_image" {
 variable "report_readers" {
   type        = set(string)
   default     = []
-  description = "Explicit user/group/serviceAccount IAM members allowed to view private report logs. No public grants."
+  description = "Explicit user/group/serviceAccount IAM members allowed to view private report objects and metadata logs. No public grants."
   validation {
-    condition     = alltrue([for member in var.report_readers : can(regex("^(user|group|serviceAccount):[^ ]+@[^ ]+$", member))])
-    error_message = "Report viewers must be explicit identities."
+    condition = (
+      alltrue([for member in var.report_readers : can(regex("^(user|group|serviceAccount):[^ ]+@[^ ]+$", member))]) &&
+      !contains(var.report_readers, "serviceAccount:query-converter-reports@${var.project_id}.iam.gserviceaccount.com")
+    )
+    error_message = "Report viewers must be explicit identities and cannot include the create-only collector."
   }
 }

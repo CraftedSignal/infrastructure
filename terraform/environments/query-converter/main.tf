@@ -21,7 +21,7 @@ resource "google_project" "reporting" {
 resource "google_project_service" "reporting" {
   for_each = toset([
     "artifactregistry.googleapis.com", "iam.googleapis.com", "orgpolicy.googleapis.com",
-    "logging.googleapis.com", "recaptchaenterprise.googleapis.com", "run.googleapis.com",
+    "logging.googleapis.com", "recaptchaenterprise.googleapis.com", "run.googleapis.com", "storage.googleapis.com",
   ])
   project            = google_project.reporting.project_id
   service            = each.value
@@ -77,8 +77,8 @@ resource "google_project_iam_member" "collector" {
   member   = "serviceAccount:${google_service_account.collector.email}"
 }
 
-# Raw reports go to one regional bucket for 30 days, without public access.
-# No BigQuery/Storage export, analytics linkage or report-to-issue automation.
+# Small metadata/pointer entries go to one private regional logging bucket.
+# Raw report objects live in the separate private report_storage.tf bucket.
 resource "google_logging_project_bucket_config" "reports" {
   project        = google_project.reporting.project_id
   location       = var.region
@@ -95,7 +95,7 @@ resource "google_logging_project_sink" "reports" {
 resource "google_logging_project_exclusion" "reports_default" {
   project     = google_project.reporting.project_id
   name        = "query-reports-private-bucket-only"
-  description = "Do not retain a second raw report copy in _Default."
+  description = "Do not retain a second report metadata copy in _Default."
   filter      = local.report_filter
 }
 resource "google_logging_project_exclusion" "request_logs" {
@@ -107,7 +107,7 @@ resource "google_logging_project_exclusion" "request_logs" {
 resource "google_logging_log_view" "reports" {
   name        = "reports"
   bucket      = google_logging_project_bucket_config.reports.id
-  description = "Private consented query reports"
+  description = "Private consented query report metadata and object pointers"
   filter      = "LOG_ID(\"query-converter-reports\")"
 }
 resource "google_logging_log_view_iam_member" "readers" {
@@ -133,7 +133,7 @@ resource "google_cloud_run_v2_service" "collector" {
   template {
     service_account                  = google_service_account.collector.email
     timeout                          = "15s"
-    max_instance_request_concurrency = 8
+    max_instance_request_concurrency = 1
     scaling {
       min_instance_count = 0
       max_instance_count = 1
@@ -167,6 +167,10 @@ resource "google_cloud_run_v2_service" "collector" {
         name  = "REPORT_HOST"
         value = var.report_domain
       }
+      env {
+        name  = "REPORT_BUCKET"
+        value = google_storage_bucket.reports.name
+      }
     }
   }
   lifecycle {
@@ -175,5 +179,5 @@ resource "google_cloud_run_v2_service" "collector" {
       error_message = "The image must be promoted into this dedicated project's reporting repository."
     }
   }
-  depends_on = [google_project_iam_member.collector, google_logging_project_sink.reports, google_logging_project_exclusion.reports_default, google_logging_project_exclusion.request_logs, google_org_policy_policy.reporting_ingress]
+  depends_on = [google_project_iam_member.collector, google_logging_project_sink.reports, google_logging_project_exclusion.reports_default, google_logging_project_exclusion.request_logs, google_org_policy_policy.reporting_ingress, google_storage_bucket.reports, google_storage_bucket_iam_member.collector_reports]
 }

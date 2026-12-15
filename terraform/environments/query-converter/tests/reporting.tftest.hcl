@@ -15,6 +15,13 @@ override_resource {
     number = "987654321098"
   }
 }
+override_resource {
+  target          = google_service_account.collector
+  override_during = plan
+  values = {
+    email = "query-converter-reports@craftedsignal-converter-test.iam.gserviceaccount.com"
+  }
+}
 variables {
   project_id      = "craftedsignal-converter-test"
   org_id          = "123456789012"
@@ -31,6 +38,23 @@ run "bootstrap_keeps_reporting_disabled" {
   assert {
     condition     = output.frontend.REPORT_ENDPOINT == "" && output.frontend.BOT_SITE_KEY == ""
     error_message = "Unready reporting must stay disabled in the static build."
+  }
+  assert {
+    condition = (
+      google_storage_bucket.reports.project == var.project_id &&
+      google_storage_bucket.reports.name == "${var.project_id}-reports" &&
+      google_storage_bucket.reports.location == "EUROPE-WEST1" &&
+      google_storage_bucket.reports.storage_class == "STANDARD" &&
+      google_storage_bucket.reports.uniform_bucket_level_access &&
+      google_storage_bucket.reports.public_access_prevention == "enforced" &&
+      !google_storage_bucket.reports.force_destroy &&
+      !google_storage_bucket.reports.versioning[0].enabled &&
+      google_storage_bucket.reports.soft_delete_policy[0].retention_duration_seconds == 0 &&
+      length(google_storage_bucket.reports.lifecycle_rule) == 1 &&
+      one(one(google_storage_bucket.reports.lifecycle_rule).action).type == "Delete" &&
+      one(one(google_storage_bucket.reports.lifecycle_rule).condition).age == 30
+    )
+    error_message = "Raw reports require a regional private unversioned bucket with 30-day deletion, no forced destruction and explicitly disabled soft delete."
   }
 }
 
@@ -68,11 +92,30 @@ run "enabled_endpoint_uses_native_mapping_and_same_site_origin" {
   }
   assert {
     condition     = google_logging_project_bucket_config.reports.retention_days == 30 && google_logging_project_exclusion.reports_default.filter == google_logging_project_sink.reports.filter
-    error_message = "Store raw reports for 30 days in a single private destination."
+    error_message = "Store small report metadata pointers for 30 days in a single private logging destination."
   }
   assert {
-    condition     = google_cloud_run_v2_service.collector[0].template[0].scaling[0].max_instance_count == 1 && google_cloud_run_v2_service.collector[0].template[0].containers[0].image == var.container_image
-    error_message = "Terraform owns the immutable image pin and bounded instance count."
+    condition = (
+      google_project_service.reporting["storage.googleapis.com"].project == var.project_id &&
+      google_storage_bucket_iam_member.collector_reports.bucket == google_storage_bucket.reports.name &&
+      google_storage_bucket_iam_member.collector_reports.member == "serviceAccount:${google_service_account.collector.email}" &&
+      google_storage_bucket_iam_member.collector_reports.role == "roles/storage.objectCreator" &&
+      toset([for reader in google_storage_bucket_iam_member.report_readers : reader.member]) == var.report_readers &&
+      alltrue([for reader in google_storage_bucket_iam_member.report_readers : reader.bucket == google_storage_bucket.reports.name && reader.role == "roles/storage.objectViewer"]) &&
+      one([for e in google_cloud_run_v2_service.collector[0].template[0].containers[0].env : e.value if e.name == "REPORT_BUCKET"]) == google_storage_bucket.reports.name
+    )
+    error_message = "Only the collector may create raw report objects; explicit report_readers may view them, and REPORT_BUCKET must use this private bucket."
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.collector[0].template[0].max_instance_request_concurrency == 1 &&
+      google_cloud_run_v2_service.collector[0].template[0].scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.collector[0].template[0].scaling[0].max_instance_count == 1 &&
+      google_cloud_run_v2_service.collector[0].template[0].timeout == "15s" &&
+      google_cloud_run_v2_service.collector[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "1", memory = "256Mi" }) &&
+      google_cloud_run_v2_service.collector[0].template[0].containers[0].image == var.container_image
+    )
+    error_message = "Keep one bounded report parse per 1 CPU/256 MiB instance, scale zero-to-one, a 15-second timeout and the immutable image pin."
   }
   assert {
     condition     = output.frontend.REPORT_ENDPOINT == "https://query-reports.craftedsignal.io/v1/reports" && output.frontend.BOT_SITE_KEY == "score-only-site-key"
