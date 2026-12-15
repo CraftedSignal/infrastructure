@@ -68,7 +68,7 @@ locals {
   # Role-filter rules use roles instead of per-service operations.
   vpcsc_ingress_rules_base = {
     "github-wif-threat-feed-site" = {
-      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"]
+      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main"]
       resources  = [local.vpcsc_prod]
       source     = "*"
       operations = { "iamcredentials.googleapis.com" = ["*"] }
@@ -83,7 +83,7 @@ locals {
       }
     }
     "github-wif-threat-feed-release" = {
-      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main"]
+      identities = ["principalSet://iam.googleapis.com/projects/589210153874/locations/global/workloadIdentityPools/threat-feed-build/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main"]
       resources  = [local.vpcsc_prod]
       source     = "*"
       operations = { "iamcredentials.googleapis.com" = ["*"] }

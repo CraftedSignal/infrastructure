@@ -39,19 +39,19 @@ run "github_reader_trust_is_immutable_and_release_only" {
   command = plan
   assert {
     condition = alltrue([for value in [
-      "assertion.repository == 'CraftedSignal/threat-feed-live'",
+      "assertion.repository == 'CraftedSignal/threat-feed'",
       "assertion.repository_id == '1234567890'",
       "assertion.repository_owner_id == '217312886'",
       "assertion.ref == 'refs/heads/main'",
-      "assertion.workflow_ref == 'CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch']",
-      "assertion.workflow_ref == 'CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch', 'schedule']"
+      "assertion.workflow_ref == 'CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch']",
+      "assertion.workflow_ref == 'CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch', 'schedule']"
     ] : strcontains(google_iam_workload_identity_pool_provider.github[0].attribute_condition, value)])
     error_message = "WIF must reject repository recreation, PRs, forks, tags and unrelated workflows."
   }
   assert {
     condition = (
       google_service_account_iam_member.release[0].role == "roles/iam.workloadIdentityUser" &&
-      endswith(google_service_account_iam_member.release[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main")
+      endswith(google_service_account_iam_member.release[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main")
     )
     error_message = "Release may impersonate only the dedicated reader."
   }
@@ -73,7 +73,7 @@ run "site_publisher_reads_segments_but_only_creates_snapshots" {
       google_storage_bucket_iam_member.site_publisher["roles/storage.objectCreator"].condition[0].expression == local.site_condition &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/objects/sha256/") &&
       strcontains(google_storage_bucket_iam_member.site_publisher["roles/storage.objectViewer"].condition[0].expression, "/objects/site-snapshots/") &&
-      endswith(google_service_account_iam_member.site_publish[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main")
+      endswith(google_service_account_iam_member.site_publish[0].member, "/attribute.workflow_ref/CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main")
     )
     error_message = "Site build may read immutable feed objects, but object creation stays exclusively with the runtime publisher and snapshot creation stays with the build identity."
   }

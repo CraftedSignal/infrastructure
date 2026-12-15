@@ -137,7 +137,7 @@ env:
   - name: GOOGLE_CLOUD_PROJECT
     value: "craftedsignal-prod"
   - name: THREAT_FEED_RELEASE_URL
-    value: "https://api.github.com/repos/CraftedSignal/threat-feed-live/releases/latest"
+    value: "https://api.github.com/repos/CraftedSignal/threat-feed/releases/latest"
 
 # Load license key and credentials from Secrets as env vars
 envFrom:
