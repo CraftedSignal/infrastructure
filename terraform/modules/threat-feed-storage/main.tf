@@ -37,12 +37,16 @@ resource "google_storage_bucket" "bundles" {
   public_access_prevention    = "enforced"
   force_destroy               = false
   versioning { enabled = true }
+  # A pruned object stays restorable for this long. Seven days is the
+  # provider's default; it is pinned because pruning relies on it.
+  soft_delete_policy { retention_duration_seconds = 604800 }
   labels = { environment = "prod", purpose = "threat-feed-encrypted-bundles" }
   lifecycle { prevent_destroy = true }
 }
 
-# Creator cannot overwrite or delete an object. Generation-match=0 in the
-# publisher additionally prevents accidental replacement on upload.
+# The creator role cannot overwrite or delete an object; deletion is granted
+# separately below, for pruning only. Generation-match=0 in the publisher
+# additionally prevents accidental replacement on upload.
 resource "google_storage_bucket_iam_member" "publisher" {
   for_each = toset(["roles/storage.objectCreator", "roles/storage.objectViewer"])
   bucket   = google_storage_bucket.bundles.name
@@ -50,6 +54,45 @@ resource "google_storage_bucket_iam_member" "publisher" {
   member   = "serviceAccount:${var.publisher_service_account_email}"
   condition {
     title      = "Immutable encrypted feed objects only"
+    expression = local.object_condition
+  }
+}
+
+# The publisher removes feed objects that the published tree stopped
+# referencing; nothing else frees the bucket. Each role carries one permission.
+# Cloud Storage checks listing on the bucket, so it cannot be limited to a
+# prefix: the publisher can read every object name in this bucket, and still
+# only the content below the feed-object prefix. Deletion is limited to that
+# prefix. With it the publisher could also replace a feed object, which every
+# reader detects: an object is named after its SHA-256 and verified on read.
+resource "google_project_iam_custom_role" "object_lister" {
+  project     = var.project_id
+  role_id     = "threatFeedObjectLister"
+  title       = "Threat feed object lister"
+  description = "List object names in the threat feed bucket."
+  permissions = ["storage.objects.list"]
+}
+
+resource "google_project_iam_custom_role" "object_pruner" {
+  project     = var.project_id
+  role_id     = "threatFeedObjectPruner"
+  title       = "Threat feed object pruner"
+  description = "Delete threat feed objects that the published tree no longer references."
+  permissions = ["storage.objects.delete"]
+}
+
+resource "google_storage_bucket_iam_member" "publisher_list" {
+  bucket = google_storage_bucket.bundles.name
+  role   = "projects/${var.project_id}/roles/${google_project_iam_custom_role.object_lister.role_id}"
+  member = "serviceAccount:${var.publisher_service_account_email}"
+}
+
+resource "google_storage_bucket_iam_member" "publisher_prune" {
+  bucket = google_storage_bucket.bundles.name
+  role   = "projects/${var.project_id}/roles/${google_project_iam_custom_role.object_pruner.role_id}"
+  member = "serviceAccount:${var.publisher_service_account_email}"
+  condition {
+    title      = "Feed objects only"
     expression = local.object_condition
   }
 }
