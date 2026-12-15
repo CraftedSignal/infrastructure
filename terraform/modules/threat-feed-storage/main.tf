@@ -17,8 +17,8 @@ variable "github_repository_id" {
 }
 
 locals {
-  release_workflow = "CraftedSignal/threat-feed-live/.github/workflows/release.yml@refs/heads/main"
-  site_workflow    = "CraftedSignal/threat-feed-live/.github/workflows/site.yml@refs/heads/main"
+  release_workflow = "CraftedSignal/threat-feed/.github/workflows/release.yml@refs/heads/main"
+  site_workflow    = "CraftedSignal/threat-feed/.github/workflows/site.yml@refs/heads/main"
   object_condition = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/objects/sha256/')"
   site_condition   = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.bundles.name}/objects/site-snapshots/')"
 }
@@ -108,7 +108,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository_owner_id" = "assertion.repository_owner_id"
   }
   attribute_condition = join(" && ", [
-    "assertion.repository == 'CraftedSignal/threat-feed-live'",
+    "assertion.repository == 'CraftedSignal/threat-feed'",
     "assertion.repository_id == '${var.github_repository_id}'",
     "assertion.repository_owner_id == '217312886'",
     "assertion.repository_visibility == 'public'",
