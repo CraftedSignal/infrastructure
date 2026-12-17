@@ -7,14 +7,16 @@ deployer="sa-app-deploy-prod@craftedsignal-prod.iam.gserviceaccount.com"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 role="$repo_root/k8s/rbac/app-deployer-role.yaml"
 binding="$repo_root/k8s/rbac/app-deployer-rolebinding.yaml"
+namespace_reader_role="$repo_root/k8s/rbac/app-deployer-namespace-reader-clusterrole.yaml"
+namespace_reader_binding="$repo_root/k8s/rbac/app-deployer-namespace-reader-clusterrolebinding.yaml"
 execute=false
 
 usage() {
   cat <<'USAGE'
 Usage: bootstrap-app-deployer-rbac.sh [--execute]
 
-Validates the namespace-scoped application deploy authorization. With
---execute, an administrator applies the canonical Role and RoleBinding
+Validates the application deploy authorization. With --execute, an
+administrator applies the canonical namespaced and namespace-reader RBAC
 idempotently. The deploy identity never receives permission to modify RBAC.
 USAGE
 }
@@ -37,14 +39,18 @@ if [[ "$execute" == true ]]; then
     --server-side \
     --field-manager=craftedsignal-admin-bootstrap \
     --filename "$role" \
-    --filename "$binding"
+    --filename "$binding" \
+    --filename "$namespace_reader_role" \
+    --filename "$namespace_reader_binding"
 else
   kubectl --context "$expected_context" apply \
     --server-side \
     --dry-run=server \
     --field-manager=craftedsignal-admin-bootstrap \
     --filename "$role" \
-    --filename "$binding" >/dev/null
+    --filename "$binding" \
+    --filename "$namespace_reader_role" \
+    --filename "$namespace_reader_binding" >/dev/null
   echo "RBAC manifests validated server-side; no resources changed. Re-run with --execute to apply them."
   exit 0
 fi
@@ -67,6 +73,14 @@ for resource in "${manage_resources[@]}"; do
       --namespace "$namespace" --as "$deployer" | grep -qx yes
   done
 done
+
+kubectl --context "$expected_context" auth can-i get namespace/craftedsignal \
+  --as "$deployer" | grep -qx yes
+if kubectl --context "$expected_context" auth can-i get namespace/default \
+  --as "$deployer" | grep -qx yes; then
+  echo "Unsafe authorization: $deployer can read a namespace other than $namespace." >&2
+  exit 1
+fi
 
 for resource in pods replicasets.apps; do
   for verb in get list watch; do

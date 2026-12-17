@@ -9,6 +9,8 @@ class AppDeployAuthorizationTest < Minitest::Test
   CHART_PATH = File.join(ROOT, "k8s/charts/craftedsignal")
   ROLE_PATH = File.join(ROOT, "k8s/rbac/app-deployer-role.yaml")
   ROLE_BINDING_PATH = File.join(ROOT, "k8s/rbac/app-deployer-rolebinding.yaml")
+  NAMESPACE_READER_ROLE_PATH = File.join(ROOT, "k8s/rbac/app-deployer-namespace-reader-clusterrole.yaml")
+  NAMESPACE_READER_BINDING_PATH = File.join(ROOT, "k8s/rbac/app-deployer-namespace-reader-clusterrolebinding.yaml")
   BOOTSTRAP_PATH = File.join(ROOT, "k8s/admin/bootstrap-app-deployer-rbac.sh")
   WORKFLOW_PATH = File.join(ROOT, ".github/workflows/deploy-app.yml")
 
@@ -28,8 +30,12 @@ class AppDeployAuthorizationTest < Minitest::Test
   def setup
     assert File.exist?(ROLE_PATH), "expected the Terraform-managed app deploy Role at #{ROLE_PATH}"
     assert File.exist?(ROLE_BINDING_PATH), "expected the Terraform-managed app deploy RoleBinding at #{ROLE_BINDING_PATH}"
+    assert File.exist?(NAMESPACE_READER_ROLE_PATH), "expected the namespace-reader ClusterRole at #{NAMESPACE_READER_ROLE_PATH}"
+    assert File.exist?(NAMESPACE_READER_BINDING_PATH), "expected the namespace-reader ClusterRoleBinding at #{NAMESPACE_READER_BINDING_PATH}"
     @role = YAML.safe_load(File.read(ROLE_PATH))
     @role_binding = YAML.safe_load(File.read(ROLE_BINDING_PATH))
+    @namespace_reader_role = YAML.safe_load(File.read(NAMESPACE_READER_ROLE_PATH))
+    @namespace_reader_binding = YAML.safe_load(File.read(NAMESPACE_READER_BINDING_PATH))
   end
 
   def test_every_rendered_chart_kind_is_manageable_by_the_namespace_role
@@ -87,6 +93,25 @@ class AppDeployAuthorizationTest < Minitest::Test
       "kind" => "User",
       "name" => "sa-app-deploy-prod@craftedsignal-prod.iam.gserviceaccount.com",
     }], @role_binding.fetch("subjects")
+  end
+
+  def test_helm_can_read_only_the_named_namespace_through_a_cluster_role
+    assert_equal "ClusterRole", @namespace_reader_role.fetch("kind")
+    assert_nil @namespace_reader_role.dig("metadata", "namespace")
+    assert_equal [{
+      "apiGroups" => [""],
+      "resources" => ["namespaces"],
+      "resourceNames" => ["craftedsignal"],
+      "verbs" => ["get"],
+    }], @namespace_reader_role.fetch("rules")
+
+    assert_equal "ClusterRoleBinding", @namespace_reader_binding.fetch("kind")
+    assert_equal({
+      "apiGroup" => "rbac.authorization.k8s.io",
+      "kind" => "ClusterRole",
+      "name" => "craftedsignal-app-deployer-namespace-reader",
+    }, @namespace_reader_binding.fetch("roleRef"))
+    assert_equal @role_binding.fetch("subjects"), @namespace_reader_binding.fetch("subjects")
   end
 
   def test_production_job_uses_the_dedicated_app_deploy_identity

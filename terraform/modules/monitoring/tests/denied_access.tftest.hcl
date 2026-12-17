@@ -68,6 +68,26 @@ run "only_identity_less_registry_reads_are_excluded_from_alerts" {
   }
 }
 
+run "only_the_managed_gmp_webhook_cleanup_denial_is_excluded_from_alerts" {
+  command = plan
+
+  assert {
+    condition = strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "AND NOT (\n  protoPayload.serviceName=\"k8s.io\"\n  AND protoPayload.methodName=\"io.k8s.admissionregistration.v1.validatingwebhookconfigurations.delete\"\n  AND protoPayload.authenticationInfo.principalEmail=\"system:serviceaccount:gke-gmp-system:operator\"\n  AND protoPayload.resourceName=\"admissionregistration.k8s.io/v1/validatingwebhookconfigurations/gmp-operator\"\n)"
+    )
+    error_message = "The alert must exclude only the managed GMP operator's denied cleanup of its obsolete webhook object."
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(google_logging_project_exclusion.default_data_access.filter, "gmp-operator"),
+      !strcontains(google_logging_project_sink.audit_logs.filter, "gmp-operator"),
+    ])
+    error_message = "Alert noise filtering must not change audit log retention."
+  }
+}
+
 run "identity_less_feed_object_reads_are_excluded_from_alerts" {
   command = plan
 
