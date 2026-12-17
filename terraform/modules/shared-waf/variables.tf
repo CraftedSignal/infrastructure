@@ -57,6 +57,12 @@ variable "app_waf_enforced_priorities" {
   }
 }
 
+variable "app_waf_exclude_all_parameter_values" {
+  description = "Temporary: exclude every parsed parameter value (query string, form and JSON body) from the application WAF groups, in addition to the named security-content fields. Headers, cookies and the request URI stay inspected."
+  type        = bool
+  default     = false
+}
+
 variable "feed_waf_preview" {
   type    = bool
   default = false

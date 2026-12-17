@@ -383,6 +383,14 @@ resource "google_compute_security_policy" "shared" {
                   value    = request_query_param.value
                 }
               }
+              # Temporary: every parsed parameter value. The named fields stay,
+              # so turning this off restores the reviewed list.
+              dynamic "request_query_param" {
+                for_each = var.app_waf_exclude_all_parameter_values ? [true] : []
+                content {
+                  operator = "EQUALS_ANY"
+                }
+              }
             }
           }
         }

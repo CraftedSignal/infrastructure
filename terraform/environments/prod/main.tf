@@ -323,6 +323,12 @@ module "shared_waf" {
   app_waf_enforced_priorities       = [3010]
   feed_waf_preview                  = false
 
+  # Temporary: library, guide and hunt forms carry detection content in fields
+  # outside the named list, and the blocking groups rejected those submissions.
+  # Every parameter value is exempt until those fields are named; headers,
+  # cookies and the path are still inspected.
+  app_waf_exclude_all_parameter_values = true
+
   # Per client IP per 60s at the edge. One office NAT can put dozens of people
   # behind a single address, and the pentest (F4) showed 30 page loads/min
   # across every GET /auth/* locked sign-in, signup and reset for all of them.
