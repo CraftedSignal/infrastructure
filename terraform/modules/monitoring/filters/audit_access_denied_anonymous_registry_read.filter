@@ -1,0 +1,7 @@
+(
+  LOG_ID("cloudaudit.googleapis.com/policy")
+  AND protoPayload.serviceName="artifactregistry.googleapis.com"
+  AND protoPayload.methodName="artifactregistry.googleapis.com/DockerRead"
+  AND NOT protoPayload.authenticationInfo.principalEmail:*
+  AND NOT protoPayload.authenticationInfo.principalSubject:*
+)

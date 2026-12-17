@@ -47,3 +47,23 @@ run "only_live_allowed_org_policy_dry_runs_are_excluded_from_alerts" {
     error_message = "Alert noise filtering must not change audit log retention."
   }
 }
+
+run "only_identity_less_registry_reads_are_excluded_from_alerts" {
+  command = plan
+
+  assert {
+    condition = strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "AND NOT (\n  LOG_ID(\"cloudaudit.googleapis.com/policy\")\n  AND protoPayload.serviceName=\"artifactregistry.googleapis.com\"\n  AND protoPayload.methodName=\"artifactregistry.googleapis.com/DockerRead\"\n  AND NOT protoPayload.authenticationInfo.principalEmail:*\n  AND NOT protoPayload.authenticationInfo.principalSubject:*\n)"
+    )
+    error_message = "The alert must exclude only perimeter-denied registry reads that carry neither a principal email nor a principal subject."
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(google_logging_project_exclusion.default_data_access.filter, "DockerRead"),
+      !strcontains(google_logging_project_sink.audit_logs.filter, "DockerRead"),
+    ])
+    error_message = "Alert noise filtering must not change audit log retention."
+  }
+}

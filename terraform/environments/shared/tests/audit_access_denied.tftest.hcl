@@ -26,6 +26,14 @@ run "shared_denials_alert" {
     ])
     error_message = "The shared project must alert on audited access denials."
   }
+
+  assert {
+    condition = strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "AND NOT (\n  LOG_ID(\"cloudaudit.googleapis.com/policy\")\n  AND protoPayload.serviceName=\"artifactregistry.googleapis.com\"\n  AND protoPayload.methodName=\"artifactregistry.googleapis.com/DockerRead\"\n  AND NOT protoPayload.authenticationInfo.principalEmail:*\n  AND NOT protoPayload.authenticationInfo.principalSubject:*\n)"
+    )
+    error_message = "The shared alert must exclude only perimeter-denied registry reads that carry neither a principal email nor a principal subject."
+  }
 }
 
 # Model an already-authenticated native channel; credentials stay outside CI.
