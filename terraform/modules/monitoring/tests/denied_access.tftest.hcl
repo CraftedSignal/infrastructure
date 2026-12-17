@@ -67,3 +67,39 @@ run "only_identity_less_registry_reads_are_excluded_from_alerts" {
     error_message = "Alert noise filtering must not change audit log retention."
   }
 }
+
+run "identity_less_feed_object_reads_are_excluded_from_alerts" {
+  command = plan
+
+  variables {
+    threat_feed_bundle_bucket = "craftedsignal-test-threat-feed-bundles"
+  }
+
+  assert {
+    condition = strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "AND NOT (\n  LOG_ID(\"cloudaudit.googleapis.com/policy\")\n  AND protoPayload.serviceName=\"storage.googleapis.com\"\n  AND protoPayload.methodName=\"google.storage.objects.get\"\n  AND protoPayload.metadata.resourceNames:\"projects/_/buckets/craftedsignal-test-threat-feed-bundles/objects/\"\n  AND NOT protoPayload.authenticationInfo.principalEmail:*\n  AND NOT protoPayload.authenticationInfo.principalSubject:*\n)"
+    )
+    error_message = "The alert must exclude only perimeter-denied reads of feed objects that carry neither a principal email nor a principal subject."
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(google_logging_project_exclusion.default_data_access.filter, "google.storage.objects.get"),
+      !strcontains(google_logging_project_sink.audit_logs.filter, "google.storage.objects.get"),
+    ])
+    error_message = "Alert noise filtering must not change audit log retention."
+  }
+}
+
+run "without_a_feed_bucket_every_storage_denial_alerts" {
+  command = plan
+
+  assert {
+    condition = !strcontains(
+      google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
+      "google.storage.objects.get"
+    )
+    error_message = "Without a feed bucket the alert must not exclude any storage denial."
+  }
+}

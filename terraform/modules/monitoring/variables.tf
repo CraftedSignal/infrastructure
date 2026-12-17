@@ -42,6 +42,12 @@ variable "enable_feed_notifier_uptime_check" {
   default     = false
 }
 
+variable "threat_feed_bundle_bucket" {
+  description = "Bucket that holds the threat-feed objects. Its object links are public, so identity-less reads that the service perimeter stops do not alert. Empty keeps every such denial in the alert."
+  type        = string
+  default     = ""
+}
+
 variable "slack_channel" {
   description = "Slack channel name for alerts"
   type        = string

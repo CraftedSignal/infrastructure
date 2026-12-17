@@ -397,6 +397,7 @@ module "monitoring" {
   environment                        = local.environment
   app_domain                         = var.app_domain
   feed_notifier_service_name         = module.feed_notifier.service_name
+  threat_feed_bundle_bucket          = module.threat_feed_storage.bundle_bucket_name
   feed_notifier_domain               = var.feed_notifier_domain
   slack_channel                      = var.slack_channel
   slack_token                        = module.ephemeral_inputs.slack_webhook_token
