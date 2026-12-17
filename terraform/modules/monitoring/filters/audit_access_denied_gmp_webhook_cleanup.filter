@@ -1,0 +1,6 @@
+(
+  protoPayload.serviceName="k8s.io"
+  AND protoPayload.methodName="io.k8s.admissionregistration.v1.validatingwebhookconfigurations.delete"
+  AND protoPayload.authenticationInfo.principalEmail="system:serviceaccount:gke-gmp-system:operator"
+  AND protoPayload.resourceName="admissionregistration.k8s.io/v1/validatingwebhookconfigurations/gmp-operator"
+)

@@ -28,6 +28,11 @@ locals {
   # every other method still alert. This narrows the alert only; retention
   # uses the first filter above. Empty without a feed bucket.
   audit_access_denied_anonymous_feed_object_read_clause = var.threat_feed_bundle_bucket == "" ? "" : "\nAND NOT ${trimspace(templatefile("${path.module}/filters/audit_access_denied_anonymous_feed_object_read.filter.tftpl", { bucket = var.threat_feed_bundle_bucket }))}"
+  # GKE's managed GMP operator tries to delete this obsolete webhook object on
+  # startup, although its managed role intentionally cannot modify cluster-wide
+  # admission configuration. The object is absent and the operator continues.
+  # Match all four stable audit fields so other GMP or webhook denials alert.
+  audit_access_denied_gmp_webhook_cleanup_filter = trimspace(file("${path.module}/filters/audit_access_denied_gmp_webhook_cleanup.filter"))
   # Successful quality gates and optional enrichment no-ops stay in Logging.
   # Exclude them from operational alerts. Transport, storage, and publishing
   # failures do not match.
