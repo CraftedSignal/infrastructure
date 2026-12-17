@@ -16,6 +16,11 @@ locals {
   # A failed IAM authorization or Kubernetes admission/RBAC rejection. Keep
   # these records even where successful Data Access traffic is excluded.
   audit_access_denied_filter = trimspace(file("${path.module}/filters/audit_access_denied.filter"))
+  # A registry read that carries no identity and is stopped by the service
+  # perimeter. Registry clients send their first request without credentials,
+  # so every image push logs a few. There is no principal whose access could
+  # be corrected. This narrows the alert only; retention uses the filter above.
+  audit_access_denied_anonymous_registry_read_filter = trimspace(file("${path.module}/filters/audit_access_denied_anonymous_registry_read.filter"))
   # Successful quality gates and optional enrichment no-ops stay in Logging.
   # Exclude them from operational alerts. Transport, storage, and publishing
   # failures do not match.
