@@ -1,0 +1,8 @@
+(
+  LOG_ID("cloudaudit.googleapis.com/policy")
+  AND protoPayload.serviceName="storage.googleapis.com"
+  AND protoPayload.methodName="google.storage.objects.get"
+  AND protoPayload.metadata.resourceNames:"projects/_/buckets/${bucket}/objects/"
+  AND NOT protoPayload.authenticationInfo.principalEmail:*
+  AND NOT protoPayload.authenticationInfo.principalSubject:*
+)

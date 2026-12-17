@@ -889,7 +889,7 @@ resource "google_monitoring_alert_policy" "audit_access_denied" {
         protoPayload.@type="type.googleapis.com/google.cloud.audit.AuditLog"
         AND (${local.audit_access_denied_filter})
         AND NOT (LOG_ID("cloudaudit.googleapis.com/policy") AND protoPayload.metadata."@type"="type.googleapis.com/google.cloud.audit.OrgPolicyDryRunAuditMetadata" AND protoPayload.metadata.dryRunResult="DENIED" AND protoPayload.metadata.liveResult="ALLOWED")
-        AND NOT ${local.audit_access_denied_anonymous_registry_read_filter}
+        AND NOT ${local.audit_access_denied_anonymous_registry_read_filter}${local.audit_access_denied_anonymous_feed_object_read_clause}
       EOT
       label_extractors = {
         "principal" = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
