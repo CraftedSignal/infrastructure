@@ -25,6 +25,7 @@ NATIVE_OPERATIONS = frozenset({'kms-version-describe', 'kms-public-key', 'attest
 MAX_NATIVE_ERROR_BYTES = 64 * 1024
 COMPONENT_ERROR = re.compile(r'\bthe following components are required\b|\bthis action requires the installation of components\b|\bcomponent manager is disabled\b', re.IGNORECASE)
 NETWORK_ERROR = re.compile(r'\bconnection (?:reset|refused|aborted)\b|\bname resolution\b|\bmax retries exceeded\b|\bunable to connect\b|\bsslerror\b|\bcertificate_verify_failed\b', re.IGNORECASE)
+PROTOJSON_BYTES = re.compile(r'(?:[A-Za-z0-9+/]+|[A-Za-z0-9_-]+)={0,2}')
 
 
 def require(condition):
@@ -58,6 +59,19 @@ def shell_exit_code(code):
     return code if 0 < code <= 255 else 1
 
 
+def decode_protojson_bytes(value):
+    # ProtoJSON bytes accept standard or URL-safe base64, padded or unpadded.
+    # Validate alphabet, padding and pad bits; never discard malformed input.
+    require(isinstance(value, str) and PROTOJSON_BYTES.fullmatch(value))
+    data = value.rstrip('=')
+    padding = len(value) - len(data)
+    needed = -len(data) % 4
+    require(needed != 3 and (padding == 0 or padding == needed))
+    decoded = base64.b64decode(data + '=' * needed, altchars=b'-_', validate=True)
+    require(base64.b64encode(decoded).decode().rstrip('=') == data.replace('-', '+').replace('_', '/'))
+    return decoded
+
+
 def candidates(occurrences):
     require(isinstance(occurrences, list))
     result = []
@@ -65,12 +79,12 @@ def candidates(occurrences):
         try:
             if occurrence['noteName'] != NOTE or occurrence['resourceUri'] != IMAGE or occurrence['kind'] != 'ATTESTATION': continue
             attestation = occurrence['attestation']
-            body = base64.b64decode(attestation['serializedPayload'], validate=True)
+            body = decode_protojson_bytes(attestation['serializedPayload'])
             critical = json.loads(body)['critical']
             if critical != {'identity': {'docker-reference': RELEASE['image']}, 'image': {'docker-manifest-digest': RELEASE['digest']}, 'type': 'Google cloud binauthz container signature'}: continue
             for signature in attestation['signatures']:
                 if signature['publicKeyId'] == KEY_ID:
-                    result.append((body, base64.b64decode(signature['signature'], validate=True)))
+                    result.append((body, decode_protojson_bytes(signature['signature'])))
         except (ValueError, KeyError, TypeError, binascii.Error): continue
     return result
 
