@@ -1,4 +1,10 @@
 locals {
+  production_state_bucket_name = "craftedsignal-tfstate-prod-589210153874"
+  production_state_key_inventory_filter = templatefile("${path.module}/../../modules/monitoring/state-key-inventory-filter.tftpl", {
+    bucket_name = local.production_state_bucket_name
+    principal   = "kms-version-cleanup@${var.prod_project_id}.iam.gserviceaccount.com"
+  })
+
   terraform_state_bucket_principals = {
     "craftedsignal-tfstate" = var.state_backends_migrated ? toset([]) : var.shared_state_backend_migrated ? toset([
       "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com",
@@ -9,7 +15,7 @@ locals {
     "craftedsignal-tfstate-shared-671785339580" = toset([
       "sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com",
     ])
-    "craftedsignal-tfstate-prod-589210153874" = toset([
+    (local.production_state_bucket_name) = toset([
       "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com",
     ])
   }
@@ -77,6 +83,7 @@ locals {
     AND log_id("cloudaudit.googleapis.com/data_access")
     AND NOT protoPayload.methodName="storage.buckets.get"
     AND (${local.terraform_state_non_terraform_access_filter})
+    AND NOT (${local.production_state_key_inventory_filter})
   EOT
 
   terraform_state_bucket_security_changes_metric_filter = local.terraform_state_org_security_change_filter
@@ -345,7 +352,7 @@ resource "google_monitoring_alert_policy" "state_bucket_non_terraform_access" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "A principal other than the Terraform identity assigned to that bucket accessed state data. Review the matching Cloud Audit Log entry in the terraform-state-audit bucket. Accesses to the legacy bucket after migration also alert."
+    content   = "Unexpected Terraform state-bucket access occurred. Successful storage.objects.list encryption-metadata inventory by the production KMS cleanup account on the production bucket is expected; its object-content reads still alert. Review the matching entry in the locked terraform-state-audit bucket. Accesses to the legacy bucket after migration also alert."
   }
 
   lifecycle {
