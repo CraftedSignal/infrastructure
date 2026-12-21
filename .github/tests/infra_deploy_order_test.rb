@@ -3,6 +3,7 @@
 require "minitest/autorun"
 require "yaml"
 require "open3"
+require "tempfile"
 
 class InfraDeployOrderTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
@@ -52,19 +53,35 @@ class InfraDeployOrderTest < Minitest::Test
     refute_match(/gcloud\s+compute\s+security-policies\s+rules\s+delete/, runs)
   end
 
-  def test_approval_preflight_requires_both_unexpired_approvals_for_production
-    script = @jobs.fetch("prepare").fetch("steps").find { |step| step["name"] == "Require apply approvals" }.fetch("run")
+  def test_dispatch_revision_is_bound_before_credentials_and_manual_dispatch_still_works
+    inputs = (@workflow["on"] || @workflow[true]).fetch("workflow_dispatch").fetch("inputs")
+    refute_nil inputs['expected_revision'], 'Dispatch must accept the CI-validated revision'
+    assert_equal 'string', inputs.fetch('expected_revision').fetch('type')
+    assert_equal false, inputs.fetch('expected_revision').fetch('required')
+    steps = @jobs.fetch('prepare').fetch('steps')
+    revision = steps.find { |step| step['name'] == 'Set deployment matrix' }
+    refute_nil revision
+    assert_equal revision, steps.first
+    assert_equal '${{ inputs.expected_revision }}', revision.dig('env', 'EXPECTED_REVISION')
+    script = revision.fetch('run')
     commit = "a" * 40
-    valid = "#{commit}:#{Time.now.to_i + 1800}:#{'b' * 64}"
-    env = {"GITHUB_SHA" => commit, "HAS_PROD" => "true", "SHARED_APPROVAL" => valid, "PROD_APPROVAL" => valid}
-    _out, _err, status = Open3.capture3(env, "bash", "-c", script)
-    assert status.success?
-    env["PROD_APPROVAL"] = ""
-    _out, _err, status = Open3.capture3(env, "bash", "-c", script)
-    refute status.success?
-    env["PROD_APPROVAL"] = "#{commit}:#{Time.now.to_i - 1}:#{'b' * 64}"
-    _out, _err, status = Open3.capture3(env, "bash", "-c", script)
-    refute status.success?
+    Tempfile.create('infra-dispatch-output') do |output|
+      env = {'GITHUB_SHA' => commit, 'EVENT_NAME' => 'workflow_dispatch', 'INPUT_ENV' => 'prod',
+             'INPUT_ACTION' => 'plan', 'STATE_AUDIT_PREPARED' => 'true', 'STATE_BUCKET_PERMISSION_ALERT_VERIFIED' => 'true',
+             'SHARED_STATE_MIGRATED' => 'true', 'PROD_STATE_MIGRATED' => 'true', 'GITHUB_OUTPUT' => output.path}
+      ['', commit].each do |expected|
+        _out, _err, status = Open3.capture3(env.merge('EXPECTED_REVISION' => expected), 'bash', '-c', script)
+        assert status.success?, "Expected manual or matching dispatch to pass"
+      end
+      ['b' * 40, 'a' * 39, 'a' * 41, 'A' * 40, 'unexpected-revision-marker', " #{commit}"].each do |expected|
+        out, err, status = Open3.capture3(env.merge('EXPECTED_REVISION' => expected), 'bash', '-c', script)
+        refute status.success?, "Expected invalid or mismatched revision to fail"
+        refute_includes out + err, expected
+      end
+    end
+    %w[terraform terraform-prod].each do |job|
+      assert_includes Array(@jobs.fetch(job).fetch('needs')), 'prepare'
+    end
   end
 
   def test_apply_inputs_do_not_allow_partial_shared_drift_exceptions

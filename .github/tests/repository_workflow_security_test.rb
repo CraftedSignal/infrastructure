@@ -86,13 +86,13 @@ class RepositoryWorkflowSecurityTest < Minitest::Test
 
   def test_production_mutations_share_one_non_canceling_lock
     %w[deploy-infra.yml deploy-threat-bot.yml].each do |name|
-      assert_equal({"group" => "production-changes", "cancel-in-progress" => false}, workflows.fetch(name).fetch("concurrency"))
+      assert_equal({"group" => "production-changes", "cancel-in-progress" => false, "queue" => "max"}, workflows.fetch(name).fetch("concurrency"))
     end
-    # GitHub keeps only one pending run per group: even without canceling an
-    # active run, untrusted PR validation must not replace a queued deployment.
+    # Keep PR validation separate from the complete serialized deployment queue.
     assert_equal({
       "group" => "${{ github.event_name == 'pull_request' && format('validate-app-pr-{0}', github.event.pull_request.number) || 'production-changes' }}",
       "cancel-in-progress" => false,
+      "queue" => "max",
     }, workflows.fetch("deploy-app.yml").fetch("concurrency"))
   end
 

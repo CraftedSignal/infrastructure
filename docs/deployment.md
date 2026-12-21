@@ -14,42 +14,33 @@ installation.
 
 ## Infrastructure changes
 
-Run Terraform through GitHub Actions: open **Actions → Deploy Infrastructure →
-Run workflow**, select branch `main`, choose `shared` or `prod`, then choose
-`plan` or `apply`. A `plan` is read-only. In a public repository its summary
-shows counts by approved resource type and action, without resource identifiers
-or values. Unrecognized types are grouped together. Confidential plan details
-are not published to logs, summaries, or artifacts. An `apply`
-dispatch creates a fresh saved plan. Deletions, replacements and forgetting
-managed resources remain blocked. The summary is not a full plan: it shows no
-resource identifiers or before/after values and cannot reveal all effects of a
-change. Review the merged source and understand that limitation before approval.
+After a merge to `main`, the successful main `CI` run automatically dispatches
+**Deploy Infrastructure** with environment `prod`, action `apply`, and full
+scope. CI binds the dispatch to its exact tested commit. The workflow rejects a
+malformed or mismatched `expected_revision` before cloud authentication and
+rechecks that the source is still current main before applying.
 
-For public deployments, an independent configured reviewer must approve the
-pending `terraform-review-shared` environment with the exact one-time comment
-shown in that root's live Actions logs, alongside the safe plan overview. A production dispatch repeats the process for
-`terraform-review-prod` after shared succeeds. After public branch protection is
-installed, run `python3 .github/scripts/configure-review-environments.py --apply`
-to configure and verify both review environments before enabling execution. It
-uses the existing engineering users and forbids self-review and admin bypass.
-An approval from the dispatching account,
-wrong environment, wrong challenge, unprotected environment or expired review
-fails closed. A failed or expired plan causes the workflow to request cancellation, including
-any pending review. If GitHub cannot accept the cancellation, cancel the run
-manually before retrying. An incorrect or premature approval is rejected; start
-a new workflow run to review the plan again.
-The saved plan remains on the runner throughout and is applied from the same
-file after approval. Its contents and diagnostics are never published to GitHub;
-the runner deletes them on exit. GitHub-hosted runner destruction is the final
-cleanup boundary if a runner is forcibly terminated. The approval is valid for
-30 minutes; rerun attempts must be new workflow runs, not Actions reruns.
+For an explicit plan or recovery dispatch, open **Actions → Deploy
+Infrastructure → Run workflow**, select branch `main`, choose `shared` or
+`prod`, then choose `plan` or `apply`. The optional `expected_revision` accepts
+the exact lowercase 40-character main commit; leave it empty for a manual
+dispatch. Existing main-only source and cloud identity checks still apply.
 
-While the repository is private, apply continues to require a separately
-reviewed private plan fingerprint for each root, matching the exact main commit
-and full plan. Set `APPROVED_SHARED_PLAN_SHA256` or
-`APPROVED_PROD_PLAN_SHA256` using the output of
-`check-production-plan.py --write-approval` on the privately reviewed plan.
-Both expire after one hour. Never print or commit the fingerprint.
+A `plan` is read-only. In a public repository its summary shows counts by
+approved resource type and action, without resource identifiers or values.
+Unrecognized types are grouped together. Confidential plan details are not
+published to logs, summaries, or artifacts. An `apply` creates a fresh saved
+plan, checks it, and applies that same file automatically. Deletions,
+replacements and forgetting managed resources remain blocked. The summary
+shows no resource identifiers or before/after values and cannot reveal every
+effect of a change; assess the source before merging.
+
+Both public and private deployments use the same plan safety gates. The
+notifier's exact image transition additionally requires its pinned artifact,
+fresh vulnerability and secret scans, and Binary Authorization attestation.
+The saved plan, JSON and provider diagnostics remain on the runner and are
+deleted on exit. GitHub-hosted runner destruction is the final cleanup boundary
+if a runner is forcibly terminated.
 
 Normal plan/apply and scheduled drift checks require the dedicated Terraform
 state buckets and access alerts to be prepared. The [state isolation and

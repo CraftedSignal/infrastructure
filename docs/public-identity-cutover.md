@@ -71,9 +71,9 @@ The existing private jobs, private providers and PR checks keep their restrictio
    `python3 .github/scripts/repository-security.py post-publication-github-audit`
    to recheck the freeze with public visibility. This is a point-in-time check,
    not proof that branch protection or cloud federation works. Install and audit
-   staged branch controls, then run `python3 .github/scripts/configure-review-environments.py --apply`
-   to configure and verify the two independent review environments. Prepare only
-   reviewed deployment inputs. Set
+   staged branch controls. Deployments use successful main checks and automatic
+   saved-plan safety checks; do not install required environment reviewers.
+   Prepare only reviewed deployment inputs. Set
    repository secret `GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER` to the infrastructure
    provider ID and repository variable `RUNTIME_SECURITY_PUBLIC_WIF_PROVIDER` to
    the scanner provider ID; verify they match the prepared resources. Keep
@@ -87,7 +87,7 @@ The existing private jobs, private providers and PR checks keep their restrictio
 6. After the logging audit and those checks, enable the public workflow variable
    only after those checks succeed. Verify
    each workflow, including scanner and backup monitoring, using non-mutating
-   checks before any deployment; coordinate the existing approved-plan process.
+   checks before enabling automatic deployment of the validated main commit.
    Monitor failures and security alerts. Do not infer access from local mocks.
 
 To stop public execution, unset the workflow variable and set `PUBLIC_IDENTITY_ENABLED=false` and disable the public

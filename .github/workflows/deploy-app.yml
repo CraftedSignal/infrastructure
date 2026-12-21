@@ -3,6 +3,7 @@ name: Deploy Application
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('validate-app-pr-{0}', github.event.pull_request.number) || 'production-changes' }}
   cancel-in-progress: false
+  queue: max
 
 on:
   push:
