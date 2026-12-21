@@ -197,13 +197,14 @@ resource "google_project_service" "state_bucket_audit" {
   depends_on = [google_project_iam_member.terraform_service_usage]
 }
 
-# CI maintains the managed metric filters and alert policies. Sink/bucket
-# rewrites and all deletion remain outside this role; retention stays locked.
+# CI maintains managed metric filters and alert policies. LogMatch edits replace
+# internal Logging notification rules. Sink/log storage rewrites and deletion,
+# and alert-policy deletion, remain outside this role; retention stays locked.
 resource "google_project_iam_custom_role" "state_bucket_audit_config" {
   project     = var.project_id
   role_id     = "terraformStateBucketAuditConfig"
   title       = "Terraform state bucket audit configuration"
-  description = "Maintain managed state-audit metrics and alerts without sink/bucket rewrites or deletion."
+  description = "Maintain managed state-audit metrics and log alerts without log-storage or sink rewrites."
   permissions = [
     "logging.buckets.create",
     "logging.buckets.get",
@@ -212,6 +213,8 @@ resource "google_project_iam_custom_role" "state_bucket_audit_config" {
     "logging.logMetrics.get",
     "logging.logMetrics.list",
     "logging.logMetrics.update",
+    "logging.notificationRules.create",
+    "logging.notificationRules.delete",
     "logging.operations.get",
     "logging.sinks.create",
     "logging.sinks.get",

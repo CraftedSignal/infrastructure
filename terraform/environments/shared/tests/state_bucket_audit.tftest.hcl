@@ -106,9 +106,14 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
       !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.sinks.delete"),
       contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.logMetrics.update"),
       contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "monitoring.alertPolicies.update"),
+      contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.notificationRules.create"),
+      contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.notificationRules.delete"),
+      !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.logs.delete"),
+      !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.buckets.delete"),
+      !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "monitoring.alertPolicies.delete"),
       !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "storage.buckets.setIamPolicy"),
     ])
-    error_message = "The state audit role must update managed metrics and alert policies without sink changes, deletes, or bucket policy administration."
+    error_message = "Managed log-alert updates require internal notification-rule replacement while sink, log, bucket and alert deletion and bucket IAM remain prohibited."
   }
 }
 
