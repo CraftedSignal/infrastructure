@@ -50,9 +50,8 @@ locals {
   # The pinned provider's managed audit-metric path; sink/bucket rewrites and
   # deletion stay excluded, including when break-glass ingress is enabled.
   terraform_shared_logging_methods = [
-    "ConfigServiceV2.ListBuckets",
-    "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetBucket",
-    "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink", "ConfigServiceV2.GetSink",
+    "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetSink",
+    "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink",
     "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
     "MetricsServiceV2.UpdateLogMetric",
     "Operations.GetOperation",
