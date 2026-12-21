@@ -10,6 +10,14 @@ mock_provider "google" {
     }
   }
 
+  override_resource {
+    target = google_service_account.kms_publish
+    values = {
+      email = "sa-kms-publish@craftedsignal-shared.iam.gserviceaccount.com"
+      name  = "projects/craftedsignal-shared/serviceAccounts/sa-kms-publish@craftedsignal-shared.iam.gserviceaccount.com"
+    }
+  }
+
   mock_resource "google_access_context_manager_access_policy" {
     defaults = {
       name = "123456789"
@@ -78,7 +86,7 @@ run "production_perimeter_is_enforced_by_default" {
       for policy in google_access_context_manager_service_perimeter.craftedsignal.status[0].ingress_policies : policy.title
       ]) == toset([
       "ti-bot-runtime", "worker-vertex", "kms-version-cleanup", "feed-notifier-signjwt",
-      "human-operator", "terraform-prod", "terraform-prod-ar-policy-read", "terraform-prod-shared", "terraform-shared", "platform-release",
+      "human-operator", "terraform-prod", "terraform-prod-ar-policy-read", "terraform-prod-shared", "terraform-shared", "platform-release", "kms-publisher",
       "app-image-deploy", "gke-node-image-pull", "github-wif-platform", "github-wif-infrastructure", "cloudsql-backup-checker", "github-wif-cloudsql-backup-check",
       "runtime-security-inventory", "runtime-security-report-archive", "runtime-security-status", "github-wif-runtime-security", "github-wif-error-reporting",
       "error-reporting-release", "error-reporting-publish", "terraform-shared-prod-secrets",
@@ -88,6 +96,41 @@ run "production_perimeter_is_enforced_by_default" {
       "github-wif-threat-feed-release", "threat-feed-release-reader", "feed-reader-runtime",
     ])
     error_message = "The enforced perimeter must preserve every reviewed runtime, release, scanner and provisioning path."
+  }
+  assert {
+    condition = alltrue([for configuration in [
+      google_access_context_manager_service_perimeter.craftedsignal.status[0],
+      google_access_context_manager_service_perimeter.craftedsignal.spec[0],
+      ] : length([
+        for policy in configuration.ingress_policies : policy
+        if policy.title == "kms-publisher"
+        ]) == 1 && alltrue([
+        for policy in configuration.ingress_policies :
+        length(policy.ingress_from[0].identities) == 1 &&
+        toset(policy.ingress_from[0].identities) == toset(["serviceAccount:sa-kms-publish@craftedsignal-shared.iam.gserviceaccount.com"]) &&
+        (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+        length(policy.ingress_from[0].sources) == 1 &&
+        toset([for source in policy.ingress_from[0].sources : source.access_level]) == toset(["*"]) &&
+        length(policy.ingress_to[0].resources) == 1 &&
+        toset(policy.ingress_to[0].resources) == toset(["projects/671785339580"]) &&
+        length(coalesce(policy.ingress_to[0].roles, [])) == 0 &&
+        length(policy.ingress_to[0].operations) == 1 && alltrue([
+          for operation in policy.ingress_to[0].operations :
+          operation.service_name == "artifactregistry.googleapis.com" &&
+          length(operation.method_selectors) == 2 &&
+          toset([for selector in operation.method_selectors : selector.method]) == toset([
+            "artifactregistry.googleapis.com/DockerRead", "artifactregistry.googleapis.com/DockerWrite",
+            ]) && alltrue([
+            for selector in operation.method_selectors : selector.permission == null || selector.permission == ""
+          ])
+        ])
+        if policy.title == "kms-publisher"
+        ]) && alltrue([
+        for policy in configuration.ingress_policies :
+        !contains(policy.ingress_from[0].identities, "serviceAccount:sa-kms-publish@craftedsignal-shared.iam.gserviceaccount.com")
+        if policy.title != "kms-publisher"
+    ])])
+    error_message = "Both perimeter configurations must give only the KMS publisher identity one dedicated shared-project Artifact Registry DockerRead/DockerWrite rule, without roles, identity types, permission selectors or broader ingress references."
   }
   assert {
     condition = alltrue([for configuration in [
