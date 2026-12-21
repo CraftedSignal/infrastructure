@@ -22,8 +22,28 @@ override_module {
   }
 }
 
-run "committed_stage_one_uses_native_topic_tag_without_migration" {
+run "committed_stage_two_overrides_legacy_but_holds_publisher" {
   command = plan
+  plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
+  assert {
+    condition = var.budget_publisher_drs == null ? false : (
+      var.budget_publisher_drs.migration_evidence == null ? false : alltrue([
+        var.budget_publisher_drs.tag_key_id == "tagKeys/281476308084482",
+        var.budget_publisher_drs.tag_value_id == "tagValues/281484573403509",
+        var.budget_publisher_drs.migration_evidence.enforced_at == "2026-12-21T20:51:28.944060Z",
+        var.budget_publisher_drs.migration_evidence.verified_at == "2026-12-21T21:11:43.375328Z",
+        var.budget_publisher_drs.migration_evidence.sha256 == "6758bfc15568e8ce562d97bfb556b83b36f005be5417189d13c445cc40038f9e",
+        var.budget_publisher_drs.publisher_evidence == null,
+        !module.security.budget_publisher_ready,
+      ])
+    )
+    error_message = "The committed stage2 input must bind the actual qualified guard receipt and keep publisher delivery held for legacy propagation."
+  }
+}
+
+run "explicit_stage_one_uses_native_topic_tag_without_migration" {
+  command = plan
+  variables { budget_publisher_drs = { tag_key_id = "tagKeys/281476308084482", tag_value_id = "tagValues/281484573403509" } }
   plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
   assert {
     condition = var.budget_publisher_drs == null ? false : alltrue([
@@ -32,7 +52,7 @@ run "committed_stage_one_uses_native_topic_tag_without_migration" {
       var.budget_publisher_drs.migration_evidence == null,
       !module.security.budget_publisher_ready,
     ])
-    error_message = "The committed production stage1 input must use the native immutable topic tag IDs, with no legacy migration evidence."
+    error_message = "The explicit production stage1 input must use the native immutable topic tag IDs, with no legacy migration evidence."
   }
 }
 
