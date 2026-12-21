@@ -187,10 +187,10 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         pin = entries[0]
         repository = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server"
-        digest = "sha256:f1d8bd1d21047e951cff5042a21e57fd115d9b9f0b853f8aef550eae404c9a7c"
-        tag = "1.32.2-craftedsignal.4@" + digest
+        digest = "sha256:796e25828240efccfd314be506bfe852b7c156d6efe512fb0a69b3264b60e316"
+        tag = "1.32.2-craftedsignal.5@" + digest
         self.assertEqual(pin, {"repository": repository, "source": "k8s/temporal/values-base.yaml",
-                               "digest_marker": "tag: 1.32.2-craftedsignal.4@sha256:", "required": True})
+                               "digest_marker": "tag: 1.32.2-craftedsignal.5@sha256:", "required": True})
 
         # Independently inspect the real server.image block, rather than a
         # digest elsewhere in this values file (such as the admin-tools pin).
