@@ -5,58 +5,121 @@
     "note": "projects/craftedsignal-prod/notes/craftedsignal-prod-attestor-note",
     "occurrences": [
       {
-        "name": "projects/craftedsignal-prod/occurrences/616539c6-e2d6-4d66-b82e-af181a87c323",
+        "name": "projects/craftedsignal-prod/occurrences/ff6f3870-7202-4d67-bc05-470233e425f3",
         "note_name": "projects/craftedsignal-prod/notes/craftedsignal-prod-attestor-note",
-        "resource_uri": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be"
+        "public_key_id": "//cloudkms.googleapis.com/v1/projects/craftedsignal-prod/locations/europe-west1/keyRings/craftedsignal-prod/cryptoKeys/binauthz-attestor-key/cryptoKeyVersions/2",
+        "resource_uri": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4"
       }
     ],
-    "private_evidence_sha256": "606207f8af20c28a2d68d4b7db1efbe53f53f2ae146495d5187276ed49f7a03f"
+    "private_evidence_filename": "actual-published-utility-evidence.json",
+    "private_evidence_sha256": "2b92b0947fbb497ba55176bc91bea0a15c254c79fcd96f440a799357a45ad000"
   },
   "build": {
-    "archive_sha256": "ec89f8f4751e9b14c0519b785a496902e0b241f0d644c99223917993bdf43a93",
+    "archive_sha256": "044ccecb452c44ff34db79f36e3b6209a981644130f597e73a259e2d21933d10",
     "dockerfile": "utility.Dockerfile",
-    "dockerfile_sha256": "54b1df5fdc9b2dd0e9e17f121aaffb8720099a07abebb95aafd660994f78d336",
+    "dockerfile_sha256": "49c2b2601e3541443eafaa722bd0220e4db36fec981c0f3c60a4d9f98995ba6d",
     "platform": "linux/amd64",
-    "recipe": "Remove purelib and ensurepip in builder, then copy flattened root into scratch."
+    "recipe": "Install four SHA256-pinned, signed Alpine security APKs offline in the official Python builder; remove purelib and ensurepip; copy flattened root into scratch.",
+    "source_commit": "aa3bba91cb416f78e3a96fbbce5f5a667a12aed6"
   },
   "image": {
-    "config_digest": "sha256:c2b681c55909eaf787f45a80559fa65bdafa8d07b5c8010312cfe6a7dde0bae2",
-    "manifest_digest": "sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be",
-    "manifest_sha256": "628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be",
-    "reference": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be"
+    "config_digest": "sha256:1db08ad0ead2d48615598bce6ee1f34c4628e8d2b69285c519782dfa848d65e6",
+    "manifest_digest": "sha256:734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4",
+    "manifest_sha256": "734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4",
+    "reference": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4"
   },
   "kind": "operator-recovery-utility",
   "scans": [
     {
-      "created_at": "2026-11-15T10:55:38.819857+01:00",
+      "all_severities_included": true,
+      "config_sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "created_at": "2026-12-21T09:29:05.798785+01:00",
+      "database": {
+        "DownloadedAt": "2026-12-21T08:29:04.674064Z",
+        "NextUpdate": "2026-12-22T07:15:08.720594151Z",
+        "UpdatedAt": "2026-12-21T07:15:08.720594291Z",
+        "Version": 2
+      },
       "fixed_high_critical_findings": 0,
-      "misconfiguration_findings": 0,
-      "report_filename": "stdlib-secret-scan.json",
+      "high_critical_findings": 0,
+      "ignore_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ignore_unfixed": false,
+      "image_identity_field": "Metadata.ImageID and Metadata.RepoDigests; ArtifactID is scanner cache identity.",
+      "image_source": "remote",
+      "invocation_filename": "actual-remote-scan-invocation.json",
+      "invocation_sha256": "6cb891d654e7ca9cf350c3c601aea2caad8021e1ba9f33e89f20bb6a3ce8666d",
+      "packages": 33,
+      "platform": "linux/amd64",
+      "report_filename": "actual-remote-scan.json",
+      "scanners": [
+        "vuln",
+        "secret"
+      ],
       "secret_findings": 0,
-      "sha256": "37a74a2191655b161e1c8a11168c5b837fe7ed718570535106713aceef549d2e",
+      "sha256": "872b132836b47f8600bc2e7aa58ea1eedbee10ebab31a7aa8c29dfdb696afdaf",
       "trivy": {
-        "Version": "0.76.2"
-      }
-    },
-    {
-      "created_at": "2026-11-15T10:55:38.913396+01:00",
-      "fixed_high_critical_findings": 0,
-      "misconfiguration_findings": 0,
-      "report_filename": "stdlib-vulnerability-scan.json",
-      "secret_findings": 0,
-      "sha256": "e963952b53bd7ced3eb94192b783f12532e71148760133e001abf639b9c2a52c",
-      "trivy": {
-        "Version": "0.76.2"
-      }
+        "Version": "0.75.0"
+      },
+      "vulnerability_findings": 0
     }
   ],
   "schema_version": 1,
+  "signed_apk_updates": {
+    "index_sha256": "2c177f6346b324a7901fbadd20672c16d1c1b0ac26b869b48ba04dd288ebfbc9",
+    "packages": [
+      {
+        "dependencies": "so:libc.musl-x86_64.so.1",
+        "filename": "busybox-1.38.0-r13.apk",
+        "name": "busybox",
+        "sha256": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+        "size": 510490,
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/busybox-1.38.0-r13.apk",
+        "version": "1.38.0-r13"
+      },
+      {
+        "dependencies": "busybox=1.38.0-r13",
+        "filename": "busybox-binsh-1.38.0-r13.apk",
+        "name": "busybox-binsh",
+        "sha256": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+        "size": 1569,
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/busybox-binsh-1.38.0-r13.apk",
+        "version": "1.38.0-r13"
+      },
+      {
+        "dependencies": "so:libc.musl-x86_64.so.1 so:libcrypto.so.3 so:libssl.so.3",
+        "filename": "ssl_client-1.38.0-r13.apk",
+        "name": "ssl_client",
+        "sha256": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+        "size": 4684,
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/ssl_client-1.38.0-r13.apk",
+        "version": "1.38.0-r13"
+      },
+      {
+        "dependencies": "so:libc.musl-x86_64.so.1",
+        "filename": "sqlite-libs-3.54.1-r1.apk",
+        "name": "sqlite-libs",
+        "sha256": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+        "size": 891637,
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/sqlite-libs-3.54.1-r1.apk",
+        "version": "3.54.1-r1"
+      }
+    ],
+    "repository": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64",
+    "secdb": "https://secdb.alpinelinux.org/v3.25/main.json"
+  },
   "source": {
-    "image": "docker.io/library/python@sha256:a943ed02f4e22d024d2b4fc5083619497dfb9bc1c64c193861f3bc6d3074f5b1",
-    "index_digest": "sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
-    "index_sha256": "0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
-    "manifest_sha256": "a943ed02f4e22d024d2b4fc5083619497dfb9bc1c64c193861f3bc6d3074f5b1",
+    "image": "docker.io/library/python@sha256:126f2210ebec7ff8255c04c07ffe01d28b3bbce1bad53db9eb07291d26515b42",
+    "index_digest": "sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b",
+    "index_sha256": "13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b",
+    "manifest_sha256": "126f2210ebec7ff8255c04c07ffe01d28b3bbce1bad53db9eb07291d26515b42",
     "platform": "linux/amd64",
-    "source_tag": "docker.io/library/python:3-alpine"
+    "python_version": "3.15.3",
+    "source_tag": "docker.io/library/python:3.15-alpine3.25"
+  },
+  "status": "published-scanned-attested",
+  "supersedes": {
+    "known_fixable_high_findings": 17,
+    "manifest_digest": "sha256:628d722f4574b61cd0ef3cb05df224fb56fe226ffd8c94c59de499d7f486d8be",
+    "security_review_date": "2026-12-21"
   }
 }

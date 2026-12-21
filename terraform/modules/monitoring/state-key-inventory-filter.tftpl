@@ -1,0 +1,6 @@
+(
+  resource.labels.bucket_name=${jsonencode(bucket_name)}
+  AND protoPayload.authenticationInfo.principalEmail=${jsonencode(principal)}
+  AND protoPayload.methodName="storage.objects.list"
+  AND (NOT protoPayload.status.code:* OR protoPayload.status.code=0)
+)

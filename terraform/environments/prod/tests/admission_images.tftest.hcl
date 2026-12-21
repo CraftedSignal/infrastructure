@@ -27,11 +27,13 @@ run "blocking_admission_covers_maintenance_and_vendor_images" {
   }
   assert {
     condition = (
-      length(local.approved_vendor_images) == 6 &&
+      length(local.approved_vendor_images) == 7 &&
       alltrue([for image in local.approved_vendor_images : can(regex("^[a-z0-9.-]+/[A-Za-z0-9._/-]+@sha256:[a-f0-9]{64}$", image))]) &&
       length([for image in local.approved_vendor_images : image if startswith(image, "docker.io/library/postgres@sha256:")]) == 2 &&
       contains(local.approved_vendor_images, "docker.io/library/postgres@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42") &&
-      length([for image in local.approved_vendor_images : image if startswith(image, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:")]) == 2 &&
+      length([for image in local.approved_vendor_images : image if startswith(image, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:")]) == 3 &&
+      contains(local.approved_vendor_images, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:6724206fa45cbbec64ac729745d1e30c6ab4fd881c273afa869aece35f11b239") &&
+      contains(local.approved_vendor_images, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0") &&
       contains(local.approved_vendor_images, "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89")
     )
     error_message = "Maintenance, official Temporal tools and rollback images need exact immutable approvals; mutable images and registry wildcards are forbidden."
