@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -29,6 +30,15 @@ class NotifierAttestTest(unittest.TestCase):
             bad_payload['critical']['identity' if key == 'docker-reference' else 'image'][key] = 'wrong'
             bad = copy.deepcopy(occurrence); bad['attestation']['serializedPayload'] = base64.b64encode(json.dumps(bad_payload).encode()).decode()
             self.assertEqual(api.candidates([bad]), [])
+        # ProtoJSON byte fields permit both base64 alphabets; malformed bytes
+        # must not become signature candidates even before OpenSSL runs.
+        for field in ('serializedPayload', 'signature'):
+            for value in (None, 42, [], {}, '', 'a', 'Zg=', 'Zg===', 'Zg====', 'Zm=8', 'AA+_', 'Zg==\n', 'Zg==garbage', 'é', 'Zh=='):
+                with self.subTest(field=field, value=value):
+                    bad = copy.deepcopy(occurrence)
+                    if field == 'signature': bad['attestation']['signatures'][0][field] = value
+                    else: bad['attestation'][field] = value
+                    self.assertEqual(api.candidates([bad]), [])
 class NotifierAttestCallerTest(unittest.TestCase):
     """Drive the real verifier; only the external cloud service is replaced."""
 
@@ -114,11 +124,14 @@ else:
         self.fixture.update(fixture)
         (self.root / 'fixture.json').write_text(json.dumps(self.fixture))
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
-                   TF_PLAN_FILE=str(self.plan), FIXTURE_ROOT=str(self.root), PRIVATE_SENTINEL=self.SECRET)
-        result = subprocess.run(['python3', str(self.scripts / 'notifier-attest.py'), str(self.work)], env=env, text=True, capture_output=True)
+                   TF_PLAN_FILE=str(self.plan), FIXTURE_ROOT=str(self.root), PRIVATE_SENTINEL=self.SECRET,
+                   PYTHONWARNINGS='error')
+        result = subprocess.run([sys.executable, str(self.scripts / 'notifier-attest.py'), str(self.work)], env=env, text=True, capture_output=True)
         calls = [json.loads(x) for x in (self.root / 'calls.jsonl').read_text().splitlines()] if (self.root / 'calls.jsonl').exists() else []
         self.assertNotIn(self.SECRET, result.stdout + result.stderr)
         self.assertNotIn(str(self.root), result.stdout + result.stderr)
+        self.assertNotIn('Warning', result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout + result.stderr)
         return result, calls
 
     def test_ga_list_verifies_existing_signature_and_declared_beta_signs_only_when_needed(self):
@@ -130,6 +143,34 @@ else:
                 self.assertTrue(all(call[:5] == ['beta','container','binauthz','attestations','sign-and-create'] for call in calls if call[0] == 'beta'))
                 self.assertEqual(sum('sign-and-create' in call for call in calls), int(create))
                 (self.root / 'calls.jsonl').unlink()
+
+    def test_native_protojson_byte_encodings_verify_existing_signature_without_resigning(self):
+        # Align U+FFFF's UTF-8 bytes to force '+/' (and URL-safe '-_') in the
+        # payload deterministically, independent of random signature bytes.
+        body = json.loads(base64.b64decode(self.fixture['occurrence']['attestation']['serializedPayload']))
+        body['optional'] = {'creator': '\uffff'}
+        raw = json.dumps(body, ensure_ascii=False).encode()
+        body['optional']['creator'] = 'x' * (-raw.index('\uffff'.encode()) % 3) + '\uffff'
+        payload = json.dumps(body, ensure_ascii=False).encode()
+        if len(payload) % 3 == 0:
+            payload += b'\n'  # Valid signed JSON whitespace; force real padding.
+        self.assertIn(b'+/', base64.b64encode(payload))
+        self.assertIn(b'-_', base64.urlsafe_b64encode(payload))
+        self.assertTrue(base64.b64encode(payload).endswith(b'='))
+        signature = subprocess.run(['openssl','dgst','-sha256','-sign',str(self.root/'fixture-private.pem')], input=payload, check=True, capture_output=True).stdout
+        for alphabet, unpadded in (('standard',False), ('urlsafe',False), ('standard',True), ('urlsafe',True)):
+            with self.subTest(alphabet=alphabet, unpadded=unpadded):
+                encode = base64.b64encode if alphabet == 'standard' else base64.urlsafe_b64encode
+                def wire(raw):
+                    text = encode(raw).decode()
+                    return text.rstrip('=') if unpadded else text
+                attestation = self.fixture['occurrence']['attestation']
+                attestation['serializedPayload'] = wire(payload)
+                attestation['signatures'][0]['signature'] = wire(signature)
+                result, calls = self.invoke(allow_beta=True, beta_sign_installed=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any('sign-and-create' in call for call in calls), 'valid native occurrence must not be signed again')
+                (self.root/'calls.jsonl').unlink()
 
     def test_failure_categories_are_fixed_hints_and_preserve_original_exit(self):
         cases = [('component', 'The following components are required to run this command, but are not currently installed: [beta]'),
