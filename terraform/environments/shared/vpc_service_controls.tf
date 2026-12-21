@@ -230,6 +230,17 @@ locals {
         ]
       }
     }
+    "kms-publisher" = {
+      identities = ["serviceAccount:${google_service_account.kms_publish.email}"]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = {
+        "artifactregistry.googleapis.com" = [
+          "artifactregistry.googleapis.com/DockerRead",
+          "artifactregistry.googleapis.com/DockerWrite",
+        ]
+      }
+    }
     "app-image-deploy" = {
       identities = ["serviceAccount:sa-app-image-deploy@craftedsignal-shared.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_shared]
