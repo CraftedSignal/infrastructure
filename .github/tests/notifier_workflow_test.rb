@@ -62,4 +62,9 @@ class NotifierWorkflowTest < Minitest::Test
     refute source.include?('APPROVED_SHARED_PLAN_SHA256')
     refute source.include?('public-runner-approval.py')
   end
+
+  def test_production_sdk_declares_the_native_beta_signing_dependency
+    sdk = step('terraform-prod', 'Set up Cloud SDK')
+    assert_equal 'beta', sdk.dig('with', 'install_components')
+  end
 end
