@@ -55,7 +55,7 @@ run "prepared_production_holds_only_external_budget_publisher" {
     error_message = "The production module caller must pass the prepared DRS hold to the normal publisher."
   }
 }
-run "verified_production_releases_normal_budget_publisher" {
+run "verified_production_legacy_override_holds_normal_budget_publisher" {
   command = plan
   variables {
     budget_publisher_drs = {
@@ -68,7 +68,28 @@ run "verified_production_releases_normal_budget_publisher" {
   }
   plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
   assert {
+    condition     = !module.security.budget_publisher_ready
+    error_message = "The production caller must hold the publisher while the newly overridden legacy policy propagates."
+  }
+}
+run "verified_production_legacy_propagation_releases_normal_budget_publisher" {
+  command = plan
+  variables {
+    budget_publisher_drs = {
+      tag_key_id = "tagKeys/123", tag_value_id = "tagValues/456"
+      migration_evidence = {
+        enforced_at = "2026-12-21T18:00:00Z", verified_at = "2026-12-21T18:15:00Z"
+        sha256      = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+      publisher_evidence = {
+        enforced_at = "2026-12-21T18:16:00Z", verified_at = "2026-12-21T18:31:00Z"
+        sha256      = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      }
+    }
+  }
+  plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
+  assert {
     condition     = module.security.budget_publisher_ready
-    error_message = "The production caller must release the normal publisher after the guarded transition."
+    error_message = "The normal publisher may proceed only after an independent propagated legacy-override bookend."
   }
 }

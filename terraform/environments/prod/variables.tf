@@ -366,7 +366,7 @@ variable "billing_budget_id" {
 }
 
 variable "budget_publisher_drs" {
-  description = "Operator-prepared immutable budget topic tag IDs and optional SHA256-bound guard migration evidence. Null preserves existing DRS."
+  description = "Operator-prepared immutable budget topic tag IDs and separate SHA256-bound guard and later legacy-override propagation evidence. Null preserves existing DRS."
   type = object({
     tag_key_id   = string
     tag_value_id = string
@@ -375,9 +375,14 @@ variable "budget_publisher_drs" {
       verified_at = string
       sha256      = string
     }))
+    publisher_evidence = optional(object({
+      enforced_at = string
+      verified_at = string
+      sha256      = string
+    }))
   })
   # Exact source-verified operator bootstrap; stage1 retains C01 because the
-  # optional migration_evidence is deliberately absent.
+  # optional migration_evidence and publisher_evidence are deliberately absent.
   default = {
     tag_key_id   = "tagKeys/281476308084482"
     tag_value_id = "tagValues/281484573403509"

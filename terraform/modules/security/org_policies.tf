@@ -36,6 +36,10 @@ resource "google_org_policy_policy" "allowed_policy_member_domains" {
       condition     = local.budget_drs_migrated ? timecmp(plantimestamp(), var.budget_publisher_drs.migration_evidence.verified_at) >= 0 : true
       error_message = "A future verification record cannot authorize the legacy DRS transition."
     }
+    precondition {
+      condition     = local.budget_publisher_verified ? timecmp(plantimestamp(), var.budget_publisher_drs.publisher_evidence.verified_at) >= 0 : true
+      error_message = "A future legacy-override verification cannot authorize the budget publisher."
+    }
   }
   depends_on = [google_org_policy_policy.budget_allowed_members]
 }

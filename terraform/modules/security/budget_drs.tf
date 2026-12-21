@@ -1,11 +1,16 @@
 # Root-of-trust bootstrap owns the custom constraint and the exact topic tag.
 # CI owns only these project policies; it receives no tag/constraint authority.
 variable "budget_publisher_drs" {
-  description = "Verified production budget tag IDs. Null leaves legacy DRS unchanged. Supply migration evidence only after native guard verification and at least 15 minutes of propagation."
+  description = "Verified production budget tag IDs. Null leaves legacy DRS unchanged. Guard migration evidence authorizes only the legacy override; separate publisher evidence must verify that later override after its own 15-minute propagation."
   type = object({
     tag_key_id   = string
     tag_value_id = string
     migration_evidence = optional(object({
+      enforced_at = string
+      verified_at = string
+      sha256      = string
+    }))
+    publisher_evidence = optional(object({
       enforced_at = string
       verified_at = string
       sha256      = string
@@ -25,19 +30,37 @@ variable "budget_publisher_drs" {
   validation {
     condition = var.budget_publisher_drs == null ? true : (
       var.budget_publisher_drs.migration_evidence == null ? true : (
-        can(timecmp(var.budget_publisher_drs.migration_evidence.verified_at, timeadd(var.budget_publisher_drs.migration_evidence.enforced_at, "15m"))) ? alltrue([
-          timecmp(var.budget_publisher_drs.migration_evidence.verified_at, timeadd(var.budget_publisher_drs.migration_evidence.enforced_at, "15m")) >= 0,
-          can(regex("^[a-f0-9]{64}$", var.budget_publisher_drs.migration_evidence.sha256)),
+        can(timecmp(var.budget_publisher_drs.migration_evidence.verified_at, timeadd(var.budget_publisher_drs.migration_evidence.enforced_at, local.budget_drs_propagation_interval))) ? alltrue([
+          timecmp(var.budget_publisher_drs.migration_evidence.verified_at, timeadd(var.budget_publisher_drs.migration_evidence.enforced_at, local.budget_drs_propagation_interval)) >= 0,
+          can(regex(local.budget_drs_evidence_sha256_pattern, var.budget_publisher_drs.migration_evidence.sha256)),
         ]) : false
       )
     )
     error_message = "Migration requires a SHA256-bound native guard verification recorded at least 15 minutes after enforcement."
   }
+  validation {
+    condition = var.budget_publisher_drs == null ? true : (
+      var.budget_publisher_drs.publisher_evidence == null ? true : (
+        var.budget_publisher_drs.migration_evidence == null ? false : (
+          can(timecmp(var.budget_publisher_drs.publisher_evidence.verified_at, timeadd(var.budget_publisher_drs.publisher_evidence.enforced_at, local.budget_drs_propagation_interval))) && can(timecmp(var.budget_publisher_drs.publisher_evidence.enforced_at, var.budget_publisher_drs.migration_evidence.verified_at)) ? alltrue([
+            timecmp(var.budget_publisher_drs.publisher_evidence.enforced_at, var.budget_publisher_drs.migration_evidence.verified_at) > 0,
+            timecmp(var.budget_publisher_drs.publisher_evidence.verified_at, timeadd(var.budget_publisher_drs.publisher_evidence.enforced_at, local.budget_drs_propagation_interval)) >= 0,
+            can(regex(local.budget_drs_evidence_sha256_pattern, var.budget_publisher_drs.publisher_evidence.sha256)),
+            var.budget_publisher_drs.publisher_evidence.sha256 != var.budget_publisher_drs.migration_evidence.sha256,
+          ]) : false
+        )
+      )
+    )
+    error_message = "Publisher readiness requires a distinct SHA256-bound verification at least 15 minutes after the later legacy override, following guard verification."
+  }
 }
 
 locals {
+  budget_drs_propagation_interval    = "15m"
+  budget_drs_evidence_sha256_pattern = "^[a-f0-9]{64}$"
   budget_drs_enabled                 = var.budget_publisher_drs != null
   budget_drs_migrated                = local.budget_drs_enabled ? var.budget_publisher_drs.migration_evidence != null : false
+  budget_publisher_verified          = local.budget_drs_migrated ? var.budget_publisher_drs.publisher_evidence != null : false
   budget_publisher_custom_constraint = jsondecode(file("${path.module}/policies/budget-publisher-custom-constraint.json"))
   budget_publisher_constraint_name   = split("/", local.budget_publisher_custom_constraint.name)[3]
   # Native organizations.describe binds this organization to customer C01hqdqol.
@@ -78,8 +101,8 @@ resource "google_org_policy_policy" "budget_allowed_members" {
 }
 
 output "budget_publisher_ready" {
-  description = "Normal budget publisher may proceed only after an enabled DRS migration is verified."
-  value       = !local.budget_drs_enabled || local.budget_drs_migrated
+  description = "Normal budget publisher may proceed only after the later legacy override has its separate propagated verification."
+  value       = !local.budget_drs_enabled || local.budget_publisher_verified
   depends_on  = [google_org_policy_policy.allowed_policy_member_domains]
 }
 
