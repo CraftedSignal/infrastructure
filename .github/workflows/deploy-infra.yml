@@ -216,6 +216,7 @@ jobs:
 
     env:
       TF_VAR_adopt_shared_metadata_bindings: 'true'
+      TF_VAR_feed_reader_runtime_identity_ready: ${{ vars.FEED_READER_RUNTIME_IDENTITY_READY == 'true' }}
       TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
       TF_VAR_public_identity_enabled: ${{ vars.PUBLIC_IDENTITY_ENABLED == 'true' }}
       TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
@@ -1094,6 +1095,7 @@ jobs:
           TERRAFORM_SCOPE: ${{ matrix.environment }}
           STATE_BACKENDS_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' && vars.PROD_STATE_BACKEND_MIGRATED == 'true' }}
           STATE_BUCKET_AUDIT_PREPARED: ${{ vars.STATE_BUCKET_AUDIT_PREPARED == 'true' }}
+          FEED_READER_RUNTIME_IDENTITY_READY: ${{ vars.FEED_READER_RUNTIME_IDENTITY_READY == 'true' }}
           SHARED_STATE_BACKEND_MIGRATED: ${{ vars.SHARED_STATE_BACKEND_MIGRATED == 'true' }}
           REMOVE_SHARED_STORAGE_ADMIN: ${{ vars.REMOVE_SHARED_PROJECT_STORAGE_ADMIN == 'true' }}
           TF_VAR_slack_webhook_token_revision: ${{ matrix.environment == 'prod' && vars.SLACK_WEBHOOK_TOKEN_REVISION || '1' }}
@@ -1107,6 +1109,7 @@ jobs:
           set -euo pipefail
           if [ "$TERRAFORM_SCOPE" == "shared" ]; then
             export TF_VAR_adopt_shared_metadata_bindings=true
+            export TF_VAR_feed_reader_runtime_identity_ready="$FEED_READER_RUNTIME_IDENTITY_READY"
             export TF_VAR_state_bucket_audit_prepared="$STATE_BUCKET_AUDIT_PREPARED"
             export TF_VAR_shared_state_backend_migrated="$SHARED_STATE_BACKEND_MIGRATED"
             export TF_VAR_state_backends_migrated="$STATE_BACKENDS_MIGRATED"

@@ -148,3 +148,18 @@ and verify the public repository controls and cloud federation. Authenticated Cl
 disabled until the private archive and its end-to-end public workflow are verified.
 
 See the [Threat Bot production handoff](threat-bot-release-runbook.md) for publication gates, exact release provenance, state compatibility and recovery.
+
+## Optional feed reader identity
+
+The shared input `feed_reader_runtime_identity_ready` defaults to `false`. Its
+nonsecret repository variable `FEED_READER_RUNTIME_IDENTITY_READY` is forwarded
+only to shared plan/apply and shared drift. Set it to `true` only after a
+verified production reader deployment has created the service account
+`feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com`. The marker adds
+the existing production Storage object GET-only perimeter rule; it does not
+create the identity, deploy an image, grant IAM, or activate API/website routes.
+
+Keep it false while `feed_reader_image` is empty. ACM rejects nonexistent
+principals, so an inactive optional reader must not block unrelated full
+infrastructure applies. Reader deployment and public route activation retain
+their separate production inputs and verification requirements.

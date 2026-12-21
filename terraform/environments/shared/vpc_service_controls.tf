@@ -106,12 +106,6 @@ locals {
         "storage.googleapis.com" = ["google.storage.objects.get"]
       }
     }
-    "feed-reader-runtime" = {
-      identities = ["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]
-      resources  = [local.vpcsc_prod]
-      source     = "*" # Cloud Run identity; bucket IAM restricts the approved catalog paths.
-      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
-    }
     "ti-bot-runtime" = {
       identities = ["serviceAccount:ti-bot@craftedsignal-prod.iam.gserviceaccount.com"]
       resources  = [local.vpcsc_prod]
@@ -396,7 +390,16 @@ locals {
 
   # Recovery source independence applies only to exact dedicated identities.
   # The sink writer is separate and receives only the shared Logging path.
-  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, var.enable_downloads ? {
+  # An optional reader has no runtime identity until its production deployment
+  # exists. A nonexistent principal rejects the entire ACM perimeter update.
+  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, var.feed_reader_runtime_identity_ready ? {
+    "feed-reader-runtime" = {
+      identities = ["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*" # Cloud Run identity; bucket IAM restricts the approved catalog paths.
+      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
+    }
+    } : {}, var.enable_downloads ? {
     "github-wif-downloads" = {
       identities = [local.downloads_release_principal_set]
       resources  = [local.vpcsc_shared]

@@ -51,6 +51,8 @@ variables {
 }
 
 run "production_perimeter_is_enforced_by_default" {
+  variables { feed_reader_runtime_identity_ready = true }
+
   command = plan
   plan_options {
     target = [google_access_context_manager_service_perimeter.craftedsignal]
@@ -407,7 +409,27 @@ run "static_site_runtime_has_no_storage_ingress" {
   }
 }
 
+run "unprepared_feed_reader_identity_is_absent_from_both_boundaries" {
+  command = plan
+  plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
+  variables { state_audit_organization_sink_writer_identity = "serviceAccount:organization-sink@reserved.example" }
+  assert {
+    condition = alltrue([for configuration in [
+      google_access_context_manager_service_perimeter.craftedsignal.status[0],
+      google_access_context_manager_service_perimeter.craftedsignal.spec[0],
+      ] : length(configuration.ingress_policies) == 36 && alltrue([
+        for policy in configuration.ingress_policies : policy.title != "feed-reader-runtime"
+    ])])
+    error_message = "An inactive reader identity must not block either perimeter configuration with a nonexistent service account."
+  }
+}
+
 run "feed_reader_ingress_is_exact_identity_production_get_only" {
+  variables {
+    feed_reader_runtime_identity_ready            = true
+    state_audit_organization_sink_writer_identity = "serviceAccount:organization-sink@reserved.example"
+  }
+
   command = plan
   plan_options { target = [google_access_context_manager_service_perimeter.craftedsignal] }
   assert {
@@ -418,6 +440,26 @@ run "feed_reader_ingress_is_exact_identity_production_get_only" {
       toset(keys(local.vpcsc_ingress_rules["feed-reader-runtime"].operations)) == toset(["storage.googleapis.com"]) &&
     toset(local.vpcsc_ingress_rules["feed-reader-runtime"].operations["storage.googleapis.com"]) == toset(["google.storage.objects.get"]), false)
     error_message = "The dedicated reader can only GET storage objects in production; IAM further restricts exact heads and immutable prefixes."
+  }
+  assert {
+    condition = alltrue([for configuration in [
+      google_access_context_manager_service_perimeter.craftedsignal.status[0],
+      google_access_context_manager_service_perimeter.craftedsignal.spec[0],
+      ] : length(configuration.ingress_policies) == 37 && length([
+        for policy in configuration.ingress_policies : policy if policy.title == "feed-reader-runtime"
+        ]) == 1 && alltrue([
+        for policy in configuration.ingress_policies :
+        toset(policy.ingress_from[0].identities) == toset(["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]) &&
+        (policy.ingress_from[0].identity_type == null || policy.ingress_from[0].identity_type == "") &&
+        length(policy.ingress_from[0].sources) == 1 && policy.ingress_from[0].sources[0].access_level == "*" &&
+        toset(policy.ingress_to[0].resources) == toset(["projects/589210153874"]) &&
+        length(coalesce(policy.ingress_to[0].roles, [])) == 0 && length(policy.ingress_to[0].operations) == 1 &&
+        policy.ingress_to[0].operations[0].service_name == "storage.googleapis.com" &&
+        length(policy.ingress_to[0].operations[0].method_selectors) == 1 &&
+        policy.ingress_to[0].operations[0].method_selectors[0].method == "google.storage.objects.get"
+        if policy.title == "feed-reader-runtime"
+    ])])
+    error_message = "A verified reader identity adds exactly one unchanged get-only rule to both existing36-rule boundaries."
   }
 }
 

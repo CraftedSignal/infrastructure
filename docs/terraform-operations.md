@@ -86,3 +86,12 @@ These records are not Terraform-generated caches or a collection of hashes to
 rotate. Removing them would weaken or break their respective validation and
 deployment paths.
 Local production plans also require an explicit private `authorized_networks` input. An explicit empty list removes all public control-plane IP clients; an omitted value is rejected. Use the reviewed current networks unless that access change is intended.
+
+## Optional feed reader identity
+
+Shared plan/apply and shared drift read the nonsecret
+`FEED_READER_RUNTIME_IDENTITY_READY` repository variable. Keep its default
+`false` until the production reader service account exists and is verified;
+then enable only the existing get-only perimeter path. See the [reader
+identity sequence](deployment.md#optional-feed-reader-identity) for the separate
+deployment and public route activation requirements.
