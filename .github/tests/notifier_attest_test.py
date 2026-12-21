@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -123,11 +124,14 @@ else:
         self.fixture.update(fixture)
         (self.root / 'fixture.json').write_text(json.dumps(self.fixture))
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
-                   TF_PLAN_FILE=str(self.plan), FIXTURE_ROOT=str(self.root), PRIVATE_SENTINEL=self.SECRET)
-        result = subprocess.run(['python3', str(self.scripts / 'notifier-attest.py'), str(self.work)], env=env, text=True, capture_output=True)
+                   TF_PLAN_FILE=str(self.plan), FIXTURE_ROOT=str(self.root), PRIVATE_SENTINEL=self.SECRET,
+                   PYTHONWARNINGS='error')
+        result = subprocess.run([sys.executable, str(self.scripts / 'notifier-attest.py'), str(self.work)], env=env, text=True, capture_output=True)
         calls = [json.loads(x) for x in (self.root / 'calls.jsonl').read_text().splitlines()] if (self.root / 'calls.jsonl').exists() else []
         self.assertNotIn(self.SECRET, result.stdout + result.stderr)
         self.assertNotIn(str(self.root), result.stdout + result.stderr)
+        self.assertNotIn('Warning', result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout + result.stderr)
         return result, calls
 
     def test_ga_list_verifies_existing_signature_and_declared_beta_signs_only_when_needed(self):
@@ -141,19 +145,19 @@ else:
                 (self.root / 'calls.jsonl').unlink()
 
     def test_native_protojson_byte_encodings_verify_existing_signature_without_resigning(self):
-        # Include a noncritical Unicode field so the payload exercises the
-        # URL-safe alphabet too. Its exact bytes are signed by real OpenSSL.
+        # Align U+FFFF's UTF-8 bytes to force '+/' (and URL-safe '-_') in the
+        # payload deterministically, independent of random signature bytes.
         body = json.loads(base64.b64decode(self.fixture['occurrence']['attestation']['serializedPayload']))
         body['optional'] = {'creator': '\uffff'}
+        raw = json.dumps(body, ensure_ascii=False).encode()
+        body['optional']['creator'] = 'x' * (-raw.index('\uffff'.encode()) % 3) + '\uffff'
         payload = json.dumps(body, ensure_ascii=False).encode()
-        signature = None
-        for _ in range(32):
-            candidate = subprocess.run(['openssl','dgst','-sha256','-sign',str(self.root/'fixture-private.pem')], input=payload, check=True, capture_output=True).stdout
-            if any(x in base64.b64encode(candidate) for x in (b'+', b'/')):
-                signature = candidate
-                break
-        self.assertIsNotNone(signature, 'fixture must contain native URL-safe alphabet characters')
-        self.assertNotEqual(base64.b64encode(payload), base64.urlsafe_b64encode(payload))
+        if len(payload) % 3 == 0:
+            payload += b'\n'  # Valid signed JSON whitespace; force real padding.
+        self.assertIn(b'+/', base64.b64encode(payload))
+        self.assertIn(b'-_', base64.urlsafe_b64encode(payload))
+        self.assertTrue(base64.b64encode(payload).endswith(b'='))
+        signature = subprocess.run(['openssl','dgst','-sha256','-sign',str(self.root/'fixture-private.pem')], input=payload, check=True, capture_output=True).stdout
         for alphabet, unpadded in (('standard',False), ('urlsafe',False), ('standard',True), ('urlsafe',True)):
             with self.subTest(alphabet=alphabet, unpadded=unpadded):
                 encode = base64.b64encode if alphabet == 'standard' else base64.urlsafe_b64encode

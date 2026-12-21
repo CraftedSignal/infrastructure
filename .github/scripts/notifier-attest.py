@@ -67,8 +67,9 @@ def decode_protojson_bytes(value):
     padding = len(value) - len(data)
     needed = -len(data) % 4
     require(needed != 3 and (padding == 0 or padding == needed))
-    decoded = base64.b64decode(data + '=' * needed, altchars=b'-_', validate=True)
-    require(base64.b64encode(decoded).decode().rstrip('=') == data.replace('-', '+').replace('_', '/'))
+    standard = data.replace('-', '+').replace('_', '/')
+    decoded = base64.b64decode(standard + '=' * needed, validate=True)
+    require(base64.b64encode(decoded).decode().rstrip('=') == standard)
     return decoded
 
 
