@@ -1,0 +1,15 @@
+{
+  "tagKey": {
+    "parent": "organizations/635318466516",
+    "shortName": "billing-budget-publisher"
+  },
+  "tagValue": {
+    "shortName": "prod-topic"
+  },
+  "binding": {
+    "parent": "//pubsub.googleapis.com/projects/craftedsignal-prod/topics/billing-budget-alerts-prod"
+  },
+  "grantNewIam": false,
+  "allowedBindingCount": 1,
+  "ancestorBindingAllowed": false
+}

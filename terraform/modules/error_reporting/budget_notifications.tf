@@ -6,6 +6,7 @@ variable "budget_notifications" {
     billing_account_id           = string
     budget_id                    = string
     configurator_service_account = string
+    publisher_ready              = optional(bool, true)
   })
   default = null
   validation {
@@ -50,7 +51,9 @@ resource "google_pubsub_topic" "budget_alerts" {
 }
 
 resource "google_pubsub_topic_iam_member" "budget_publisher" {
-  count   = local.budget_notifications_enabled ? 1 : 0
+  # Stage one retains all delivery resources while legacy DRS still blocks this
+  # external binding. Enable the gate only after proving the binding is absent.
+  count   = local.budget_notifications_enabled ? (var.budget_notifications.publisher_ready ? 1 : 0) : 0
   project = var.project_id
   topic   = google_pubsub_topic.budget_alerts[0].name
   role    = "roles/pubsub.publisher"

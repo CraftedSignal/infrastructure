@@ -161,6 +161,13 @@ jobs:
           terraform validate -no-color
           terraform test -no-color
 
+      - name: Evaluate actual budget policy CEL boundaries without cloud access
+        if: ${{ matrix.module == 'security' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/budget-cel-tests"
+          "$RUNNER_TEMP/budget-cel-tests/bin/python" -m pip install -r "$GITHUB_WORKSPACE/terraform/environments/shared/tests/requirements-cel.txt"
+          "$RUNNER_TEMP/budget-cel-tests/bin/python" tests/budget_drs_condition_test.py
+
   release:
     name: Publish infrastructure snapshot
     needs: [regression-tests, terraform, terraform-security-modules]

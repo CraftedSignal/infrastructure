@@ -1,0 +1,14 @@
+{
+  "name": "organizations/635318466516/customConstraints/custom.budgetPublisherOnly",
+  "resourceTypes": [
+    "iam.googleapis.com/AllowPolicy"
+  ],
+  "methodTypes": [
+    "CREATE",
+    "UPDATE"
+  ],
+  "condition": "resource.bindings.all(binding, binding.members.all(member, MemberInPrincipalSet(member, ['//cloudresourcemanager.googleapis.com/organizations/635318466516']) || (RoleNameMatches(binding.role, ['roles/pubsub.publisher']) && MemberSubjectMatches(member, ['serviceAccount:billing-budget-alert@system.gserviceaccount.com']))))",
+  "actionType": "ALLOW",
+  "displayName": "Production internal identities and exact billing publisher",
+  "description": "Allow internal organization identities; the external billing budget service account may receive only roles/pubsub.publisher. A separate managed DRS policy restricts this exception to the one reviewed budget topic tag."
+}

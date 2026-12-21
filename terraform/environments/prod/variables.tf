@@ -364,3 +364,17 @@ variable "billing_budget_id" {
   type        = string
   default     = ""
 }
+
+variable "budget_publisher_drs" {
+  description = "Operator-prepared immutable budget topic tag IDs and optional SHA256-bound guard migration evidence. Null preserves existing DRS."
+  type = object({
+    tag_key_id   = string
+    tag_value_id = string
+    migration_evidence = optional(object({
+      enforced_at = string
+      verified_at = string
+      sha256      = string
+    }))
+  })
+  default = null
+}
