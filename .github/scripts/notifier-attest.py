@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""After plan approval only: verify/create the exact existing v2 KMS attestation."""
+"""After saved-plan gates: verify/create the exact existing v2 KMS attestation."""
 import base64
 import binascii
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import subprocess
 import sys
 import datetime
@@ -17,10 +21,41 @@ KEY = 'projects/craftedsignal-prod/locations/europe-west1/keyRings/craftedsignal
 KEY_ID = '//cloudkms.googleapis.com/v1/' + KEY
 IMAGE = RELEASE['image'] + '@' + RELEASE['digest']
 KEY_FLAGS = ['--project=' + PROJECT, '--location=europe-west1', '--keyring=craftedsignal-prod', '--key=binauthz-attestor-key']
+NATIVE_OPERATIONS = frozenset({'kms-version-describe', 'kms-public-key', 'attestations-list', 'attestations-sign-and-create'})
+MAX_NATIVE_ERROR_BYTES = 64 * 1024
+COMPONENT_ERROR = re.compile(r'\bthe following components are required\b|\bthis action requires the installation of components\b|\bcomponent manager is disabled\b', re.IGNORECASE)
+NETWORK_ERROR = re.compile(r'\bconnection (?:reset|refused|aborted)\b|\bname resolution\b|\bmax retries exceeded\b|\bunable to connect\b|\bsslerror\b|\bcertificate_verify_failed\b', re.IGNORECASE)
 
 
 def require(condition):
     if not condition: raise ValueError('attestation verification failed')
+
+
+def native_error_category(path, offset):
+    """Return a fixed hint only, never any native diagnostic or identifier."""
+    try:
+        with path.open('rb') as source:
+            source.seek(offset)
+            raw = source.read(MAX_NATIVE_ERROR_BYTES + 1)
+        if len(raw) > MAX_NATIVE_ERROR_BYTES:
+            return 'unknown'
+        text = raw.decode('utf-8', errors='replace')
+        # Reuse reviewed generic permission/perimeter/timeout patterns. A
+        # classifier failure (including accidental output) stays private.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            hints = runpy.run_path(str(Path(__file__).with_name('classify-terraform-plan.py')))['categories'](text)
+        if 'service_perimeter' in hints: return 'vpcsc'
+        if COMPONENT_ERROR.search(text): return 'component'
+        if 'permission_denied' in hints: return 'permission'
+        if 'timeout' in hints or NETWORK_ERROR.search(text): return 'network'
+    except (Exception, SystemExit):
+        pass
+    return 'unknown'
+
+
+def shell_exit_code(code):
+    if code < 0: return min(255, 128 - code)
+    return code if 0 < code <= 255 else 1
 
 
 def candidates(occurrences):
@@ -49,21 +84,24 @@ def main():
     age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(proof['verified_at'])).total_seconds()
     require(0 <= age < 3600)
     require(proof['plan_sha256'] == hashlib.sha256(Path(os.environ['TF_PLAN_FILE']).read_bytes()).hexdigest())
-    with (work / 'attestation.log').open('ab') as log:
-        def cloud(args):
+    error_path = work / 'attestation.log'
+    with error_path.open('ab') as log:
+        def cloud(operation, args):
+            require(operation in NATIVE_OPERATIONS)
+            offset = log.tell()
             try:
                 return subprocess.check_output(['gcloud'] + args + ['--quiet'], stderr=log)
-            except subprocess.SubprocessError:
-                # Operation names are fixed public literals, never diagnostics,
-                # credentials, payloads, private report contents or policy data.
-                print('::error::Notifier existing-identity operation failed: gcloud ' + ' '.join(args[:5]) + '. Inspect private diagnostics; no authority fallback.', file=sys.stderr)
+            except subprocess.CalledProcessError as error:
+                log.flush()
+                category = native_error_category(error_path, offset)
+                print('::error::Notifier existing-identity operation failed: operation=' + operation + ' category=' + category + ' exit_code=' + str(shell_exit_code(error.returncode)) + '. Diagnostic hint only; no authority fallback.', file=sys.stderr)
                 raise
-        metadata = json.loads(cloud(['kms', 'keys', 'versions', 'describe', '2'] + KEY_FLAGS + ['--format=json']))
+        metadata = json.loads(cloud('kms-version-describe', ['kms', 'keys', 'versions', 'describe', '2'] + KEY_FLAGS + ['--format=json']))
         require(metadata['name'] == KEY and metadata['state'] == 'ENABLED' and metadata['protectionLevel'] == 'HSM' and metadata['algorithm'] == 'EC_SIGN_P256_SHA256')
         key_file = work / 'attestor-public.pem'
-        cloud(['kms', 'keys', 'versions', 'get-public-key', '2'] + KEY_FLAGS + ['--output-file=' + str(key_file)])
+        cloud('kms-public-key', ['kms', 'keys', 'versions', 'get-public-key', '2'] + KEY_FLAGS + ['--output-file=' + str(key_file)])
         def verified():
-            values = json.loads(cloud(['beta', 'container', 'binauthz', 'attestations', 'list', '--project=' + PROJECT,
+            values = json.loads(cloud('attestations-list', ['container', 'binauthz', 'attestations', 'list', '--project=' + PROJECT,
                                       '--artifact-url=' + IMAGE, '--filter=noteName=' + NOTE, '--format=json']))
             for body, signature in candidates(values):
                 (work / 'attestation-payload').write_bytes(body)
@@ -72,13 +110,16 @@ def main():
                     return True
             return False
         if not verified():
-            cloud(['beta', 'container', 'binauthz', 'attestations', 'sign-and-create', '--project=' + PROJECT,
+            cloud('attestations-sign-and-create', ['beta', 'container', 'binauthz', 'attestations', 'sign-and-create', '--project=' + PROJECT,
                    '--artifact-url=' + IMAGE, '--note=' + NOTE, '--keyversion=' + KEY])
             require(verified())
     print('Exact notifier image attestation verified against the existing HSM v2 key.')
 
 if __name__ == '__main__':
     try: main()
+    except subprocess.CalledProcessError as error:
+        print('Notifier existing-key attestation failed; private diagnostics retained runner-local. Existing workflow identity only; no fallback or permission change.', file=sys.stderr)
+        sys.exit(shell_exit_code(error.returncode))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print('Notifier existing-key attestation failed; inspect private diagnostics for the denied operation. Existing workflow identity only; no fallback or permission change.', file=sys.stderr)
         sys.exit(1)
