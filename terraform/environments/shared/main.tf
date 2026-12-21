@@ -425,18 +425,8 @@ resource "google_secret_manager_secret" "prod_slack_webhook" {
     auto {}
   }
 
-  topics {
-    name = google_pubsub_topic.secret_rotation.id
-  }
-
-  rotation {
-    next_rotation_time = local.secret_rotation_next_time
-    rotation_period    = "5184000s"
-  }
-
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
-    time_sleep.secret_rotation_publisher_propagation,
   ]
 }
 
@@ -448,18 +438,8 @@ resource "google_secret_manager_secret" "prod_license_key" {
     auto {}
   }
 
-  topics {
-    name = google_pubsub_topic.secret_rotation.id
-  }
-
-  rotation {
-    next_rotation_time = local.secret_rotation_next_time
-    rotation_period    = "5184000s"
-  }
-
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
-    time_sleep.secret_rotation_publisher_propagation,
   ]
 }
 

@@ -48,6 +48,18 @@ health. A notification alone does not establish application exploitability.
 
 ## Credential rotation
 
+Scheduled Secret Manager reminders are disabled for credentials without an
+automated rotator. A Pub/Sub event alone creates manual work; it does not rotate
+anything. Enable a schedule only with an automated issuer replacement, consumer
+cutover and verification, and safe retirement or recovery process. Current
+production credentials have no such rotator and keep their existing versions.
+Compromise response, issuer expiry and planned application/key migrations still
+require the appropriate incident or release procedure.
+
+When withdrawing a reminder policy, first apply and verify schedule removal,
+record the affected secret names and event IDs privately, then acknowledge only
+those obsolete events as cancelled policy work. Do not record them as rotated.
+
 Identify the issuer, consumers, and rollback dependencies without copying the
 credential into a ticket. Where supported, create an overlapping replacement,
 store it in the approved secret manager, update consumers, and verify behavior

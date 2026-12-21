@@ -54,7 +54,7 @@ run "production_secret_containers_remain_managed" {
   }
 }
 
-run "retained_secret_containers_publish_actionable_rotation_events" {
+run "retained_secret_containers_do_not_schedule_manual_rotation" {
   command = plan
 
   plan_options {
@@ -102,14 +102,12 @@ run "retained_secret_containers_publish_actionable_rotation_events" {
 
   assert {
     condition = alltrue([
-      google_secret_manager_secret.prod_slack_webhook.topics[0].name == "projects/craftedsignal-prod/topics/secret-rotation-prod",
-      google_secret_manager_secret.prod_slack_webhook.rotation[0].rotation_period == "5184000s",
-      google_secret_manager_secret.prod_slack_webhook.rotation[0].next_rotation_time == "2026-12-20T00:00:00Z",
-      google_secret_manager_secret.prod_license_key.topics[0].name == "projects/craftedsignal-prod/topics/secret-rotation-prod",
-      google_secret_manager_secret.prod_license_key.rotation[0].rotation_period == "5184000s",
-      google_secret_manager_secret.prod_license_key.rotation[0].next_rotation_time == "2026-12-20T00:00:00Z",
+      length(google_secret_manager_secret.prod_slack_webhook.topics) == 0,
+      length(google_secret_manager_secret.prod_slack_webhook.rotation) == 0,
+      length(google_secret_manager_secret.prod_license_key.topics) == 0,
+      length(google_secret_manager_secret.prod_license_key.rotation) == 0,
     ])
-    error_message = "Every retained shared-owned secret must use the stable 60-day schedule."
+    error_message = "Secret containers must not schedule manual rotations without an automated rotator."
   }
 }
 
