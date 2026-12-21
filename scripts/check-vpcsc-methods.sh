@@ -39,37 +39,93 @@ import subprocess
 import sys
 
 SERVICE_RE = r'"([a-z0-9-]+(?:\.[a-z0-9-]+)*\.googleapis\.com)"'
+STRING_RE = r'"(?:\\.|[^"\\])*"'
 
 
 def strip_comments(text):
-    out = []
-    for line in text.splitlines():
-        res, in_str = [], False
-        i = 0
-        while i < len(line):
-            c = line[i]
-            if c == '"':
-                in_str = not in_str
-            elif not in_str and (c == "#" or line.startswith("//", i)):
-                break
-            res.append(c)
-            i += 1
-        out.append("".join(res))
-    return "\n".join(out)
+    # Keep offsets/line numbers stable and ignore comment markers inside strings.
+    return re.sub(STRING_RE + r'|#[^\n]*|//[^\n]*|/\*.*?\*/',
+                  lambda m: m.group() if m.group().startswith('"') else
+                  re.sub(r'[^\n]', ' ', m.group()), text, flags=re.S)
+
+
+def closing_delimiter(masked, start):
+    stack = []
+    for pos in range(start, len(masked)):
+        char = masked[pos]
+        if char in "{[(":
+            stack.append(char)
+        elif char in "}])":
+            if not stack or "{[(".index(stack.pop()) != "}])".index(char):
+                raise ValueError("unbalanced Terraform expression")
+            if not stack:
+                return pos + 1
+    raise ValueError("unterminated Terraform expression")
+
+
+def local_definitions(text, masked):
+    definitions = {}
+    for block in re.finditer(r'\blocals\s*\{', masked):
+        start = block.end()
+        end = closing_delimiter(masked, start - 1) - 1
+        assignments, depth = [], 0
+        for token in re.finditer(r'[A-Za-z_][A-Za-z0-9_-]*\s*=|[{}\[\]()]', masked[start:end]):
+            value = token.group()
+            if value.endswith("=") and depth == 0:
+                assignments.append((value[:-1].strip(), start + token.start(), start + token.end()))
+            elif value in "{[(":
+                depth += 1
+            elif value in "}])":
+                depth -= 1
+        for index, (name, _, value_start) in enumerate(assignments):
+            value_end = assignments[index + 1][1] if index + 1 < len(assignments) else end
+            definitions.setdefault(name, []).append((text[value_start:value_end].strip(), value_start))
+    return definitions
+
+
+def literal_methods(expression, context):
+    # Terraform permits a trailing comma in an otherwise JSON-compatible tuple.
+    try:
+        values = json.loads(re.sub(r',\s*\]$', ']', expression))
+    except ValueError:
+        raise ValueError(f"{context}: expected a literal list of method strings") from None
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise ValueError(f"{context}: expected a literal list of method strings")
+    return values
 
 
 def extract(path):
     text = strip_comments(open(path).read())
+    masked = re.sub(STRING_RE, lambda m: re.sub(r'[^\n]', ' ', m.group()), text)
+    definitions = local_definitions(text, masked)
     pairs = []  # (service, method, line)
 
     def line_of(pos):
         return text.count("\n", 0, pos) + 1
 
-    # Form 1: "svc.googleapis.com" = ["a", "b"]  (locals maps)
-    for m in re.finditer(SERVICE_RE + r"\s*=\s*\[(.*?)\]", text, re.S):
-        base = m.start(2)
-        for s in re.finditer(r'"([^"]*)"', m.group(2)):
-            pairs.append((m.group(1), s.group(1), line_of(base + s.start())))
+    # Form 1: service maps with literal tuples or same-file literal local lists.
+    # Unknown expressions must fail closed instead of silently omitting selectors.
+    for m in re.finditer(SERVICE_RE + r"\s*=\s*", text):
+        start = m.end()
+        context = f"{path}:{line_of(start)}: {m.group(1)}"
+        if text[start:start + 1] == "[":
+            end = closing_delimiter(masked, start)
+            methods = literal_methods(text[start:end], context)
+        else:
+            reference = re.match(r'local\.([A-Za-z_][A-Za-z0-9_-]*)\b', text[start:])
+            if not reference:
+                raise ValueError(f"{context}: expected a literal list or local reference")
+            name = reference.group(1)
+            end = start + reference.end()
+            context += f" local.{name}"
+            matches = definitions.get(name, [])
+            if len(matches) != 1:
+                raise ValueError(f"{context}: expected exactly one same-file local definition")
+            expression, _ = matches[0]
+            methods = literal_methods(expression, context)
+        if not re.match(r'[ \t]*(?:[,}\n]|$)', text[end:]):
+            raise ValueError(f"{context}: unsupported method-list expression")
+        pairs.extend((m.group(1), method, line_of(start)) for method in methods)
 
     # Form 2: service_name = "svc" ... method_selectors { method|permission = "x" }
     last_service = None
@@ -107,7 +163,11 @@ def supported(service):
 bad = []
 total = 0
 for path in sys.argv[1:]:
-    for service, method, line in extract(path):
+    try:
+        pairs = extract(path)
+    except ValueError as error:
+        sys.exit(f"ERROR: {error}")
+    for service, method, line in pairs:
         total += 1
         names = supported(service)
         if method == "*":

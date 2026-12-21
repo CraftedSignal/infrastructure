@@ -8,7 +8,7 @@ module "kms_version_cleanup" {
   project_number = data.google_project.current.number
   region         = var.region
   key_ring_id    = module.security.kms_key_ring_id
-  # Built locally from infrastructure d7d8e2e9d53 on 2026-11-16.
-  image                 = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup@sha256:dc2d27a9268af334ec02cdb347c9eb22f52c6438b0df7261e1527883873a1924"
+  # Controlled publish run 50796262299 from infrastructure 28b92c2d0654 (Go 1.27.5).
+  image                 = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/kms-version-cleanup@sha256:27e5bbf1c2507afc0a05fd8dba5767469eb8c3208a73412d1e3a740dbe402ac8"
   notification_channels = [module.monitoring.slack_notification_channel_id]
 }
