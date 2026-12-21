@@ -87,7 +87,7 @@ class PrivateExecutionBoundaryTest < Minitest::Test
       assert_includes setup, '>> "$GITHUB_ENV"'
       Dir.mktmpdir do |directory|
         scope = name == "terraform" ? "shared" : "prod"
-        files = ["#{scope}.tfplan", "#{scope}-plan.log", "#{scope}-plan-stderr.log", "#{scope}-plan.json", "#{scope}-plan-show.log", "#{scope}-apply.log", "private-plan-#{scope}.json.gpg"]
+        files = ["#{scope}.tfplan", "#{scope}-plan.log", "#{scope}-plan-stderr.log", "#{scope}-plan.json", "#{scope}-plan-show.log", "#{scope}-apply.log", "#{scope}-apply-json.TEST", "#{scope}-apply-stderr.TEST", "private-plan-#{scope}.json.gpg"]
         files.concat(%w[prod-drift.tfplan prod-drift.log]) if scope == "prod"
         files.each { |file| File.write(File.join(directory, file), "SYNTHETIC_CONFIDENTIAL") }
         keep = File.join(directory, "unrelated")

@@ -37,7 +37,8 @@ class ProductionPlanSafetyTest(unittest.TestCase):
                 self.assertFalse('public-runner-approval.py' in job, 'Apply still waits for human approval')
                 self.assertIn(f"steps.{scope}_plan_safety.outcome == 'success'", job)
                 self.assertLess(job.index(f'id: {scope}_plan_safety'), job.index('- name: Terraform Apply'))
-                self.assertIn('terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"', job)
+                apply_scope = 'shared' if scope == 'shared' else 'prod'
+                self.assertIn(f'bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" {apply_scope}', job)
 
     def test_apply_requires_an_exact_privately_approved_plan(self):
         plan = {'format_version': '1.2', 'timestamp': 'first', 'resource_changes': [
@@ -231,7 +232,7 @@ class ProductionPlanSafetyTest(unittest.TestCase):
         self.assertIn("steps.production_plan_safety.outcome == 'success'", production_job)
         self.assertLess(production_job.index(plan_show), production_job.index(checker))
         self.assertLess(production_job.index(checker), production_job.index('- name: Terraform Apply'))
-        self.assertIn('terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"', production_job)
+        self.assertIn('bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" prod', production_job)
 
 
 if __name__ == '__main__':

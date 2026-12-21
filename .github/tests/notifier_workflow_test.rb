@@ -34,8 +34,8 @@ class NotifierWorkflowTest < Minitest::Test
     assert_includes step('terraform-prod', 'Terraform Apply').fetch('if'), "steps.notifier_artifact.outcome == 'success'"
     run = step('terraform-prod', 'Terraform Apply').fetch('run')
     assert_operator run.index('notifier-plan.py'), :<, run.index('notifier-attest.py')
-    assert_operator run.index('notifier-attest.py'), :<, run.index('terraform apply -auto-approve')
-    assert_includes run, '"$TF_PLAN_FILE"'
+    assert_operator run.index('notifier-attest.py'), :<, run.index('apply-terraform-plan.sh')
+    assert_includes run, 'bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" prod'
     refute_includes @jobs.dig('terraform-prod', 'permissions').to_s, 'write-all'
   end
   def test_artifact_scans_are_all_severity_unfixed_and_private
