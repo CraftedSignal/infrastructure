@@ -381,8 +381,8 @@ variable "budget_publisher_drs" {
       sha256      = string
     }))
   })
-  # Exact native guard bookend authorizes only the stage2 legacy override.
-  # publisher_evidence stays absent until that later override has propagated.
+  # Independent native guard and later legacy-override propagation bookends.
+  # The exact normal publisher may proceed only with both verified receipts.
   default = {
     tag_key_id   = "tagKeys/281476308084482"
     tag_value_id = "tagValues/281484573403509"
@@ -390,6 +390,11 @@ variable "budget_publisher_drs" {
       enforced_at = "2026-12-21T20:51:28.944060Z"
       verified_at = "2026-12-21T21:11:43.375328Z"
       sha256      = "6758bfc15568e8ce562d97bfb556b83b36f005be5417189d13c445cc40038f9e"
+    }
+    publisher_evidence = {
+      enforced_at = "2026-12-21T21:29:15.302801Z"
+      verified_at = "2026-12-21T21:45:40.318473Z"
+      sha256      = "a08bef2f5aac01b28f4ca0f5e944a52a807e8f9e22accdf6f2dc7430a1d33920"
     }
   }
 }
