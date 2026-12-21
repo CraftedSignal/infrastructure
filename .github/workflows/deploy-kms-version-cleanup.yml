@@ -6,6 +6,7 @@ on:
 concurrency:
   group: production-changes
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

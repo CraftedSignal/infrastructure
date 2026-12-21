@@ -80,7 +80,7 @@ jobs:
           GOWORK: "off"
         run: go test ./...
       - name: Validate workflow syntax
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+        run: bash .github/scripts/lint-workflows.sh go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   terraform:
     name: Terraform validation (${{ matrix.environment }})
@@ -174,9 +174,11 @@ jobs:
     permissions:
       contents: write
       checks: read
+      actions: write
     concurrency:
       group: infrastructure-release
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Checkout the validated source and complete version history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -188,3 +190,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/release-infrastructure.py
+
+      - name: Deploy validated production source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+          gh workflow run deploy-infra.yml --repo "$GITHUB_REPOSITORY" --ref main -f environment=prod -f action=apply -f deployment_scope=full -f expected_revision="$GITHUB_SHA"
+          gh workflow run deploy-threat-bot.yml --repo "$GITHUB_REPOSITORY" --ref main -f action=deploy -f expected_revision="$GITHUB_SHA"

@@ -47,7 +47,7 @@ class PrivateExecutionBoundaryTest < Minitest::Test
           ["github.repository == 'CraftedSignal/infrastructure'", "github.repository_id == '1477651392'",
            "github.repository_owner_id == '217312886'", "github.ref == 'refs/heads/main'",
            "github.event_name == 'push'"].each { |guard| assert_includes condition, guard }
-          assert_equal({"contents" => "write", "checks" => "read"}, permissions)
+          assert_equal({"contents" => "write", "checks" => "read", "actions" => "write"}, permissions)
           refute_match(/secrets\.|id-token/, job.to_s)
         else
           assert_match(/\Agithub\.event\.repository\.private == true && \(.+\)\z/, condition,

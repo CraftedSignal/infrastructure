@@ -4,6 +4,7 @@ name: Deploy Threat Bot
 concurrency:
   group: production-changes
   cancel-in-progress: false
+  queue: max
 
 on:
   workflow_dispatch:
@@ -22,10 +23,15 @@ on:
         description: 'Publish only: optional full commit SHA of a reviewed same-repository configuration branch'
         required: false
         type: string
+      expected_revision:
+        description: 'Optional exact main commit that passed CI; rejects a raced or stale dispatch.'
+        required: false
+        type: string
 
 permissions: {}
 
 env:
+  EXPECTED_REVISION: ${{ inputs.expected_revision }}
   AR_REGISTRY: europe-west1-docker.pkg.dev
   AR_IMAGE: craftedsignal-shared/craftedsignal/threat-bot
   GKE_REGION: europe-west1

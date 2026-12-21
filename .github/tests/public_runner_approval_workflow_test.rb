@@ -2,36 +2,34 @@
 require 'minitest/autorun'
 require 'yaml'
 
-class PublicRunnerApprovalWorkflowTest < Minitest::Test
+class AutomaticTerraformApplyWorkflowTest < Minitest::Test
   def setup
     path = File.expand_path('../workflows/deploy-infra.yml', __dir__)
     @jobs = YAML.safe_load(File.read(path), aliases: true).fetch('jobs')
   end
 
-  def test_wait_is_followed_by_fresh_matching_auth_before_apply
-    {'terraform' => ['shared', 'GCP_SERVICE_ACCOUNT'], 'terraform-prod' => ['production', 'GCP_TERRAFORM_SERVICE_ACCOUNT_PROD']}.each do |name, (scope, account)|
+  def test_each_apply_uses_the_checked_saved_plan_without_human_approval
+    {'terraform' => 'shared', 'terraform-prod' => 'production'}.each do |name, scope|
       steps = @jobs.fetch(name).fetch('steps')
-      wait = steps.index { |x| x['id'] == "#{scope}_public_plan_approval" }
-      auth = steps.index { |x| x['id'] == "#{scope}_public_reauth" }
+      auth = steps.index { |x| x['name'] == 'Authenticate to Google Cloud' }
+      safety = steps.index { |x| x['id'] == "#{scope}_plan_safety" }
       apply = steps.index { |x| x['name'] == 'Terraform Apply' }
-      assert_operator wait, :<, auth
-      assert_operator auth, :<, apply
-      assert_equal "${{ secrets.#{account} }}", steps[auth].fetch('with').fetch('service_account')
-      assert_includes steps[apply].fetch('if'), "steps.#{scope}_public_reauth.outcome == 'success'"
-      assert_includes steps[apply].fetch('run'), '"${GOOGLE_APPLICATION_CREDENTIALS:-}" == "$EXPECTED_PUBLIC_CREDENTIALS_FILE"'
-      root = scope == 'shared' ? 'shared' : 'prod'
-      assert_includes steps[apply].fetch('run'), %Q(public-runner-approval.py" verify #{root})
+      assert_operator auth, :<, safety
+      assert_operator safety, :<, apply
+      assert_includes steps[apply].fetch('if'), "needs.prepare.outputs.is_apply == 'true'"
+      assert_includes steps[apply].fetch('if'), "steps.#{scope}_plan_safety.outcome == 'success'"
+      assert_includes steps[apply].fetch('run'), 'require-current-main.sh'
+      assert_includes steps[apply].fetch('run'), 'terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"'
+      refute_match(/approval|reauth/, steps[apply].fetch('if'))
     end
   end
 
-  def test_failed_or_timed_out_plans_cancel_their_pending_review
-    {'shared' => 'terraform', 'prod' => 'terraform-prod'}.each do |scope, plan_job|
-      job = @jobs.fetch("cancel-failed-#{scope}-review")
-      assert_includes job.fetch('needs'), plan_job
-      assert_includes job.fetch('if'), 'always()'
-      assert_includes job.fetch('if'), "needs.#{plan_job}.result != 'success'"
-      assert_equal({'actions' => 'write'}, job.fetch('permissions'))
-      assert_includes job.fetch('steps').first.fetch('run'), 'actions/runs/$GITHUB_RUN_ID/cancel'
+  def test_normal_deployment_has_no_human_review_or_review_cancellation_path
+    refute @jobs.keys.any? { |name| name.match?(/review|approval/) }
+    source = @jobs.to_s
+    %w[public-runner-approval.py --require-approval APPROVED_SHARED_PLAN_SHA256 APPROVED_PROD_PLAN_SHA256 EXPECTED_PUBLIC_CREDENTIALS_FILE terraform-review-].each do |value|
+      refute source.include?(value), "Deployment must not depend on #{value}"
     end
+    refute_includes source, 'actions/runs/$GITHUB_RUN_ID/cancel'
   end
 end
