@@ -78,7 +78,12 @@ class InfrastructureReleaseWorkflowTest < Minitest::Test
       end
     end
     lint = @workflow.dig("jobs", "regression-tests", "steps").find { |step| step["name"] == "Validate workflow syntax" }
-    assert_includes lint.fetch("run"), '-ignore \'unexpected key "queue" for "concurrency" section\''
+    assert_includes lint.fetch("run"), 'bash .github/scripts/lint-workflows.sh go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12'
+    validator = YAML.safe_load(File.read(File.join(ROOT, '.github/workflows/validate-threat-bot.yml')), aliases: true)
+    validation = validator.dig('jobs', 'validate', 'steps').find { |step| step['name'] == 'Validate schemas, state identities, and release boundaries' }
+    assert_includes validation.fetch('run'), 'bash .github/scripts/lint-workflows.sh "$RUNNER_TEMP/threat-bot-tools/actionlint"'
+    wrapper = File.read(File.join(ROOT, '.github/scripts/lint-workflows.sh'))
+    assert_includes wrapper, '-ignore \'unexpected key "queue" for "concurrency" section\''
   end
 
   def test_dispatch_caller_binds_both_workflows_and_rejects_stale_main

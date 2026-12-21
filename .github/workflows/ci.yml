@@ -80,9 +80,7 @@ jobs:
           GOWORK: "off"
         run: go test ./...
       - name: Validate workflow syntax
-        # GitHub supports queue:max; this pinned validator predates that one key.
-        # Repository regression checks validate every queue value and cancel mode.
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color -ignore 'unexpected key "queue" for "concurrency" section'
+        run: bash .github/scripts/lint-workflows.sh go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   terraform:
     name: Terraform validation (${{ matrix.environment }})
