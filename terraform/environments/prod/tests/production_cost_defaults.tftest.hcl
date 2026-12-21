@@ -52,6 +52,7 @@ run "production_defaults_preserve_gke_identity_and_storage_safety" {
   override_module {
     target = module.security
     outputs = {
+      budget_publisher_ready           = true
       gke_node_service_account_email   = "gke-node@craftedsignal-prod.iam.gserviceaccount.com"
       app_service_account_email        = "app@craftedsignal-prod.iam.gserviceaccount.com"
       worker_service_account_email     = "worker@craftedsignal-prod.iam.gserviceaccount.com"

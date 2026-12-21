@@ -69,3 +69,27 @@ run "missing_budget_identity_is_rejected" {
   }
   expect_failures = [var.budget_notifications]
 }
+
+run "prepared_drs_waits_without_removing_budget_delivery_resources" {
+  command = plan
+  variables {
+    budget_notifications = {
+      billing_account_id           = "ABCDEF-123456-ABCDEF"
+      budget_id                    = "00000000-0000-0000-0000-000000000001"
+      configurator_service_account = "terraform-shared@shared-test.iam.gserviceaccount.com"
+      publisher_ready              = false
+    }
+  }
+  assert {
+    condition = alltrue([
+      length(google_pubsub_topic_iam_member.budget_publisher) == 0,
+      length(google_pubsub_topic.budget_alerts) == 1,
+      length(google_pubsub_topic_iam_member.budget_configurator) == 1,
+      length(google_project_iam_custom_role.budget_topic_configurator) == 1,
+      length(google_service_account.budget_push) == 1,
+      length(google_cloud_run_v2_service_iam_member.budget_push) == 1,
+      length(google_pubsub_subscription.budget_slack) == 1,
+    ])
+    error_message = "Preparing DRS must hold only the external publisher binding and retain all budget delivery/configuration resources."
+  }
+}

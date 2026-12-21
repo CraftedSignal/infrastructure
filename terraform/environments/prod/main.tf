@@ -142,6 +142,7 @@ module "security" {
   # The separate organization billing-domain exception does not grant that
   # domain access to production IAM. Preserve production's narrower boundary.
   allowed_policy_member_domains         = var.allowed_policy_member_domains
+  budget_publisher_drs                  = var.budget_publisher_drs
   allowed_resource_locations            = var.allowed_resource_locations
   enable_workload_identity_bindings     = var.enable_workload_identity_bindings
   binary_authorization_enforcement_mode = var.binary_authorization_enforcement_mode
