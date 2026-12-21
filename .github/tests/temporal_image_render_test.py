@@ -50,7 +50,7 @@ class TemporalImageRenderTest(unittest.TestCase):
 
     def test_approved_maintenance_images_use_digest_only_references(self):
         for repository, tag in [
-            ("gcr.io/cloud-sql-connectors/cloud-sql-proxy", "2.28.2"),
+            ("gcr.io/cloud-sql-connectors/cloud-sql-proxy", "2.28.3"),
             ("docker.io/library/postgres", "15.15"),
         ]:
             for reference in [f"{repository}:{tag}@{DIGEST}", f"{repository}@{DIGEST}"]:
@@ -61,7 +61,7 @@ class TemporalImageRenderTest(unittest.TestCase):
 
     def test_maintenance_image_digest_is_required(self):
         for reference in [
-            "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2",
+            "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.3",
             "docker.io/library/postgres:15.15",
             "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:abc",
             "docker.io/library/postgres@sha256:abc",
