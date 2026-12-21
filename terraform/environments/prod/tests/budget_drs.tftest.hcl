@@ -22,6 +22,30 @@ override_module {
   }
 }
 
+run "committed_stage_one_uses_native_topic_tag_without_migration" {
+  command = plan
+  plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
+  assert {
+    condition = var.budget_publisher_drs == null ? false : alltrue([
+      var.budget_publisher_drs.tag_key_id == "tagKeys/281476308084482",
+      var.budget_publisher_drs.tag_value_id == "tagValues/281484573403509",
+      var.budget_publisher_drs.migration_evidence == null,
+      !module.security.budget_publisher_ready,
+    ])
+    error_message = "The committed production stage1 input must use the native immutable topic tag IDs, with no legacy migration evidence."
+  }
+}
+
+run "explicit_null_production_keeps_unprepared_legacy_behavior" {
+  command = plan
+  variables { budget_publisher_drs = null }
+  plan_options { target = [module.error_reporting, module.security.google_org_policy_policy.allowed_policy_member_domains] }
+  assert {
+    condition     = module.security.budget_publisher_ready
+    error_message = "An explicitly unprepared caller must preserve the reusable module's existing legacy behavior."
+  }
+}
+
 run "prepared_production_holds_only_external_budget_publisher" {
   command = plan
   variables { budget_publisher_drs = { tag_key_id = "tagKeys/123", tag_value_id = "tagValues/456" } }

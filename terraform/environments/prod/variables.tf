@@ -376,5 +376,10 @@ variable "budget_publisher_drs" {
       sha256      = string
     }))
   })
-  default = null
+  # Exact source-verified operator bootstrap; stage1 retains C01 because the
+  # optional migration_evidence is deliberately absent.
+  default = {
+    tag_key_id   = "tagKeys/281476308084482"
+    tag_value_id = "tagValues/281484573403509"
+  }
 }
