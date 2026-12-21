@@ -215,6 +215,7 @@ jobs:
         working-directory: terraform/environments/${{ matrix.environment }}
 
     env:
+      TF_VAR_adopt_shared_metadata_bindings: 'true'
       TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
       TF_VAR_public_identity_enabled: ${{ vars.PUBLIC_IDENTITY_ENABLED == 'true' }}
       TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
@@ -1111,6 +1112,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$TERRAFORM_SCOPE" == "shared" ]; then
+            export TF_VAR_adopt_shared_metadata_bindings=true
             export TF_VAR_state_bucket_audit_prepared="$STATE_BUCKET_AUDIT_PREPARED"
             export TF_VAR_shared_state_backend_migrated="$SHARED_STATE_BACKEND_MIGRATED"
             export TF_VAR_state_backends_migrated="$STATE_BACKENDS_MIGRATED"

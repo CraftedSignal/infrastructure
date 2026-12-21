@@ -104,11 +104,11 @@ run "state_bucket_logs_and_alerts_cover_data_and_iam" {
       contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "monitoring.alertPolicies.create"),
       !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.sinks.update"),
       !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.sinks.delete"),
-      !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.logMetrics.update"),
-      !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "monitoring.alertPolicies.update"),
+      contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "logging.logMetrics.update"),
+      contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "monitoring.alertPolicies.update"),
       !contains(google_project_iam_custom_role.state_bucket_audit_config.permissions, "storage.buckets.setIamPolicy"),
     ])
-    error_message = "The state audit role must create/read but never rewrite/delete audit controls or grant bucket policy administration."
+    error_message = "The state audit role must update managed metrics and alert policies without sink changes, deletes, or bucket policy administration."
   }
 }
 

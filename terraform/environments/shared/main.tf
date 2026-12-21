@@ -418,7 +418,7 @@ resource "google_project_service" "prod" {
 
 # Pre-create secrets that prod environment reads as data sources
 resource "google_secret_manager_secret" "prod_slack_webhook" {
-  secret_id = "slack-webhook-token"
+  secret_id = local.terraform_managed_prod_secret_ids.slack_webhook
   project   = google_project.prod.project_id
 
   replication {
@@ -427,11 +427,12 @@ resource "google_secret_manager_secret" "prod_slack_webhook" {
 
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
+    google_secret_manager_secret_iam_member.terraform_prod_managed_secret_update,
   ]
 }
 
 resource "google_secret_manager_secret" "prod_license_key" {
-  secret_id = "craftedsignal-license-key"
+  secret_id = local.terraform_managed_prod_secret_ids.license_key
   project   = google_project.prod.project_id
 
   replication {
@@ -440,6 +441,7 @@ resource "google_secret_manager_secret" "prod_license_key" {
 
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
+    google_secret_manager_secret_iam_member.terraform_prod_managed_secret_update,
   ]
 }
 
