@@ -34,7 +34,8 @@ abort "live Threat Bot PVC must not be remapped during a normal deploy" if pvc.f
 assert_equal(pvc.dig("metadata", "name"), "ti-bot-data", "existing PVC identity")
 assert_equal(pvc.dig("metadata", "namespace"), "ti-bot", "existing PVC namespace")
 assert_equal(pvc.dig("spec", "accessModes"), ["ReadWriteOnce"], "single-disk access")
-assert_equal(pvc.dig("spec", "resources", "requests", "storage"), "1Gi", "existing PVC request")
+# Keep the reviewed in-place expansion pinned; never shrink the live claim.
+assert_equal(pvc.dig("spec", "resources", "requests", "storage"), "2Gi", "reviewed PVC request")
 
 deployment = YAML.safe_load(File.read(File.join(root, "k8s/threat-bot/deployment.yaml")))
 assert_equal(deployment.dig("metadata", "name"), "ti-bot", "existing deployment identity")

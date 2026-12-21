@@ -131,12 +131,31 @@ class InfraDeployOrderTest < Minitest::Test
     step = @jobs.fetch("drift").fetch("steps").find { |item| item["name"] == "Check full refreshed Terraform drift" }
     script = step.fetch("run").sub('bash "$GITHUB_WORKSPACE/.github/scripts/check-terraform-drift.sh"', 'printf "%s" "${TF_VAR_adopt_shared_metadata_bindings-unset}"')
     {"shared" => "true", "prod" => "unset"}.each do |scope, expected|
-      env = {flag => nil, "TERRAFORM_SCOPE" => scope, "STATE_BUCKET_AUDIT_PREPARED" => "true",
+      env = {flag => nil, "TERRAFORM_SCOPE" => scope, "FEED_READER_RUNTIME_IDENTITY_READY" => "false", "STATE_BUCKET_AUDIT_PREPARED" => "true",
              "SHARED_STATE_BACKEND_MIGRATED" => "true", "STATE_BACKENDS_MIGRATED" => "true",
              "REMOVE_SHARED_STORAGE_ADMIN" => "true"}
       out, err, status = Open3.capture3(env, "bash", "-c", script)
       assert status.success?, err
       assert_equal expected, out
+    end
+  end
+
+  def test_feed_reader_identity_marker_is_nonsecret_and_shared_only
+    flag = "TF_VAR_feed_reader_runtime_identity_ready"
+    expression = "${{ vars.FEED_READER_RUNTIME_IDENTITY_READY == 'true' }}"
+    assert_equal expression, @jobs.fetch("terraform").fetch("env").fetch(flag, nil)
+    refute @jobs.fetch("terraform-prod").fetch("env").key?(flag)
+    refute @jobs.fetch("drift").fetch("env").key?(flag)
+    step = @jobs.fetch("drift").fetch("steps").find { |item| item["name"] == "Check full refreshed Terraform drift" }
+    assert_equal expression, step.fetch("env").fetch("FEED_READER_RUNTIME_IDENTITY_READY", nil)
+    script = step.fetch("run").sub('bash "$GITHUB_WORKSPACE/.github/scripts/check-terraform-drift.sh"', 'printf "%s" "${TF_VAR_feed_reader_runtime_identity_ready-unset}"')
+    %w[true false].product(%w[shared prod]).each do |ready, scope|
+      env = {flag => nil, "TERRAFORM_SCOPE" => scope, "FEED_READER_RUNTIME_IDENTITY_READY" => ready,
+             "STATE_BUCKET_AUDIT_PREPARED" => "true", "SHARED_STATE_BACKEND_MIGRATED" => "true",
+             "STATE_BACKENDS_MIGRATED" => "true", "REMOVE_SHARED_STORAGE_ADMIN" => "true"}
+      out, err, status = Open3.capture3(env, "bash", "-c", script)
+      assert status.success?, err
+      assert_equal(scope == "shared" ? ready : "unset", out)
     end
   end
 

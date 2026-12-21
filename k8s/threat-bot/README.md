@@ -28,7 +28,10 @@ The LimitRange matches the deployed container's resource settings, including
 GKE's existing ephemeral-storage default. The ResourceQuota bounds aggregate
 pod, CPU, memory and storage allocations while allowing a second pod/claim for
 controlled recovery. It does not increase replicas: the deployment keeps one
-SQLite writer and a Recreate strategy. Existing bound storage is unchanged.
+SQLite writer and a Recreate strategy. The retained database claim requests
+2 GiB; the existing 5 GiB quota still allows a second full-sized recovery claim.
+The expandable storage class grows the existing claim in place. Verify both
+claim capacity and filesystem free space after deployment before maintenance.
 
 The workload retains the reviewed on-demand compute class and bounded publisher
 cache. `/app/cache/publisher` uses a separate 512 MiB `emptyDir` under the read-only

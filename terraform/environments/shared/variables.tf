@@ -108,6 +108,12 @@ variable "prod_project_id" {
   default     = "craftedsignal-prod"
 }
 
+variable "feed_reader_runtime_identity_ready" {
+  description = "Set true only after the optional production reader deployment has created and verified feed-reader-prod; enables its existing get-only perimeter rule without deploying or activating the reader."
+  type        = bool
+  default     = false
+}
+
 variable "state_backends_migrated" {
   description = "Set true only after both Terraform state roots have been migrated to their dedicated buckets."
   type        = bool
