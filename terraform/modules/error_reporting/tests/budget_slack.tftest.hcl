@@ -36,7 +36,7 @@ run "budget_delivery_is_authenticated_and_scope_limited" {
       google_cloud_run_v2_service_iam_member.budget_push[0].role == "roles/run.invoker",
       google_cloud_run_v2_service_iam_member.budget_push[0].member == "serviceAccount:${google_service_account.budget_push[0].email}",
       google_pubsub_topic_iam_member.budget_publisher[0].role == "roles/pubsub.publisher",
-      google_pubsub_topic_iam_member.budget_publisher[0].member == "serviceAccount:billing-budget-pubsub@system.gserviceaccount.com",
+      google_pubsub_topic_iam_member.budget_publisher[0].member == "serviceAccount:billing-budget-alert@system.gserviceaccount.com",
       google_pubsub_topic_iam_member.budget_configurator[0].member == "serviceAccount:terraform-shared@shared-test.iam.gserviceaccount.com",
       google_pubsub_topic_iam_member.budget_publisher[0].topic == google_pubsub_topic.budget_alerts[0].name,
       google_pubsub_topic_iam_member.budget_configurator[0].topic == google_pubsub_topic.budget_alerts[0].name,
