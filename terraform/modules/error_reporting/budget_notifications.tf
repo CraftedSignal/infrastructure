@@ -54,7 +54,7 @@ resource "google_pubsub_topic_iam_member" "budget_publisher" {
   project = var.project_id
   topic   = google_pubsub_topic.budget_alerts[0].name
   role    = "roles/pubsub.publisher"
-  member  = "serviceAccount:billing-budget-pubsub@system.gserviceaccount.com"
+  member  = "serviceAccount:billing-budget-alert@system.gserviceaccount.com"
 }
 
 # Budget API callers need topic IAM configuration even when its dedicated
