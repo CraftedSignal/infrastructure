@@ -19,7 +19,8 @@ class AutomaticTerraformApplyWorkflowTest < Minitest::Test
       assert_includes steps[apply].fetch('if'), "needs.prepare.outputs.is_apply == 'true'"
       assert_includes steps[apply].fetch('if'), "steps.#{scope}_plan_safety.outcome == 'success'"
       assert_includes steps[apply].fetch('run'), 'require-current-main.sh'
-      assert_includes steps[apply].fetch('run'), 'terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"'
+      apply_scope = name == 'terraform' ? 'shared' : 'prod'
+      assert_includes steps[apply].fetch('run'), "bash \"$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh\" #{apply_scope}"
       refute_match(/approval|reauth/, steps[apply].fetch('if'))
     end
   end

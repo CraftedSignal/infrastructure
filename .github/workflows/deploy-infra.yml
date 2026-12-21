@@ -554,10 +554,7 @@ jobs:
           set -euo pipefail
           umask 077
           bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
-          if ! terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE" > "$RUNNER_TEMP/shared-apply.log" 2>&1; then
-            echo '::error::Terraform apply failed; confidential provider diagnostics are not published'
-            exit 1
-          fi
+          bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" shared
 
       - name: Remove confidential runner-local files
         if: always()
@@ -567,7 +564,7 @@ jobs:
           TF_PLAN_STDERR_LOG="$RUNNER_TEMP/shared-plan-stderr.log"
           TF_PLAN_JSON_FILE="$RUNNER_TEMP/shared-plan.json"
           TF_PLAN_SHOW_LOG="$RUNNER_TEMP/shared-plan-show.log"
-          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/shared-apply.log" "$RUNNER_TEMP/private-plan-shared.json.gpg"
+          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/shared-apply.log" "$RUNNER_TEMP"/shared-apply-json.* "$RUNNER_TEMP"/shared-apply-stderr.* "$RUNNER_TEMP/private-plan-shared.json.gpg"
 
   # A trusted main dispatch is the sole owner's deployment decision.
   # Keep the default OIDC subject tied to main; no environment overrides it.
@@ -912,10 +909,7 @@ jobs:
           if [[ "$NOTIFIER_REQUIRED" == 'true' ]]; then
             python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-attest.py" "$RUNNER_TEMP/notifier-promotion"
           fi
-          if ! terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE" > "$RUNNER_TEMP/prod-apply.log" 2>&1; then
-            echo '::error::Terraform apply failed; confidential provider diagnostics are not published'
-            exit 1
-          fi
+          bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" prod
 
       - name: Remove confidential runner-local files
         if: always()
@@ -927,7 +921,7 @@ jobs:
           TF_PLAN_SHOW_LOG="$RUNNER_TEMP/prod-plan-show.log"
           rm -rf -- "$RUNNER_TEMP/notifier-promotion" "$RUNNER_TEMP/notifier-tools"
           rm -f -- "$RUNNER_TEMP/notifier-tool-setup.log"
-          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/prod-apply.log" "$RUNNER_TEMP/prod-drift.tfplan" "$RUNNER_TEMP/prod-drift.log" "$RUNNER_TEMP/private-plan-prod.json.gpg"
+          rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/prod-apply.log" "$RUNNER_TEMP"/prod-apply-json.* "$RUNNER_TEMP"/prod-apply-stderr.* "$RUNNER_TEMP/prod-drift.tfplan" "$RUNNER_TEMP/prod-drift.log" "$RUNNER_TEMP/private-plan-prod.json.gpg"
 
   # Run both full roots after an apply attempt and daily without applying changes.
   # A failure in one scope must not cancel the other scope's evidence.

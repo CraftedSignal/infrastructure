@@ -41,7 +41,7 @@ class InfraDeployOrderTest < Minitest::Test
     refute_match(/-target(?:=|\s)/, plan.fetch("run"))
     refute_includes plan.fetch("run"), "PROD_PREREQUISITES_ONLY"
     assert_includes apply.fetch("if"), "needs.prepare.outputs.is_apply == 'true'"
-    assert_includes apply.fetch("run"), 'terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"'
+    assert_includes apply.fetch("run"), 'bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" shared'
     assert_includes Array(prod.fetch("needs")), "terraform"
     assert_includes prod.fetch("if"), "needs.terraform.result == 'success'"
   end
@@ -95,7 +95,8 @@ class InfraDeployOrderTest < Minitest::Test
 
       assert_includes plan.fetch("run"), 'terraform plan -json -no-color -input=false -lock-timeout=5m -out="$TF_PLAN_FILE"'
       refute_match(/-target(?:=|\s)/, plan.fetch("run"))
-      assert_includes apply.fetch("run"), 'terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"'
+      scope = job_name == 'terraform' ? 'shared' : 'prod'
+      assert_includes apply.fetch("run"), "bash \"$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh\" #{scope}"
     end
   end
 

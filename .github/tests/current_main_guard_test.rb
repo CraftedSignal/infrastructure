@@ -51,7 +51,7 @@ class CurrentMainGuardTest < Minitest::Test
       assert_equal "${{ github.token }}", apply.dig("env", "GH_TOKEN")
       run = apply.fetch("run")
       assert_includes run, "require-current-main.sh"
-      assert_operator run.index("require-current-main.sh"), :<, run.index("terraform apply")
+      assert_operator run.index("require-current-main.sh"), :<, run.index("apply-terraform-plan.sh")
     end
   end
 
