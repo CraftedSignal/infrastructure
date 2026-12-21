@@ -5,6 +5,8 @@ resource "google_monitoring_alert_policy" "audit_access_denied" {
   enabled               = true
   notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
 
+  depends_on = [google_project_iam_member.state_bucket_audit_config]
+
   conditions {
     display_name = "Permission or Kubernetes access denied"
     condition_matched_log {

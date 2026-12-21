@@ -89,3 +89,51 @@ resource "google_project_iam_member" "terraform_prod_secret_metadata" {
   role    = google_project_iam_custom_role.terraform_prod_secret_metadata.id
   member  = "serviceAccount:${google_service_account.terraform.email}"
 }
+
+# These existing containers are shared-owned. Keep their static IDs independent
+# of the managed resources so their scoped grants can precede metadata updates.
+locals {
+  terraform_managed_prod_secret_ids = {
+    slack_webhook = "slack-webhook-token"
+    license_key   = "craftedsignal-license-key"
+  }
+}
+
+resource "google_project_iam_custom_role" "terraform_prod_managed_secret_update" {
+  project     = var.prod_project_id
+  role_id     = "terraformProdManagedSecretUpdate"
+  title       = "Terraform shared-owned production secret metadata updater"
+  description = "Update metadata only on the two shared-owned production secret containers."
+  permissions = ["secretmanager.secrets.getIamPolicy", "secretmanager.secrets.update"]
+}
+
+# An authorized operator bootstraps this role and these existing-secret grants.
+# CI has neither role administration nor secrets.setIamPolicy authority.
+resource "google_secret_manager_secret_iam_member" "terraform_prod_managed_secret_update" {
+  for_each = toset(values(local.terraform_managed_prod_secret_ids))
+
+  project   = var.prod_project_id
+  secret_id = each.value
+  role      = google_project_iam_custom_role.terraform_prod_managed_secret_update.id
+  member    = "serviceAccount:${google_service_account.terraform.email}"
+}
+
+variable "adopt_shared_metadata_bindings" {
+  description = "Adopt the exact operator-bootstrapped metadata role and two secret bindings during controlled shared plans; grants no role or IAM administration."
+  type        = bool
+  default     = false
+}
+
+# The controlled shared workflow enables these imports after operator bootstrap.
+# CI adopts metadata using its role/secret IAM reads, without creating grants.
+import {
+  for_each = var.adopt_shared_metadata_bindings ? { updater = "projects/${var.prod_project_id}/roles/terraformProdManagedSecretUpdate" } : {}
+  to       = google_project_iam_custom_role.terraform_prod_managed_secret_update
+  id       = each.value
+}
+
+import {
+  for_each = var.adopt_shared_metadata_bindings ? toset(values(local.terraform_managed_prod_secret_ids)) : toset([])
+  to       = google_secret_manager_secret_iam_member.terraform_prod_managed_secret_update[each.value]
+  id       = "projects/${var.prod_project_id}/secrets/${each.value} projects/${var.prod_project_id}/roles/terraformProdManagedSecretUpdate serviceAccount:sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com"
+}

@@ -122,6 +122,23 @@ class InfraDeployOrderTest < Minitest::Test
     end
   end
 
+  def test_metadata_adoption_is_enabled_only_for_shared_plan_and_drift
+    flag = "TF_VAR_adopt_shared_metadata_bindings"
+    assert_equal "true", @jobs.fetch("terraform").fetch("env").fetch(flag, nil)
+    refute @jobs.fetch("terraform-prod").fetch("env").key?(flag)
+    refute @jobs.fetch("drift").fetch("env").key?(flag)
+    step = @jobs.fetch("drift").fetch("steps").find { |item| item["name"] == "Check full refreshed Terraform drift" }
+    script = step.fetch("run").sub('bash "$GITHUB_WORKSPACE/.github/scripts/check-terraform-drift.sh"', 'printf "%s" "${TF_VAR_adopt_shared_metadata_bindings-unset}"')
+    {"shared" => "true", "prod" => "unset"}.each do |scope, expected|
+      env = {flag => nil, "TERRAFORM_SCOPE" => scope, "STATE_BUCKET_AUDIT_PREPARED" => "true",
+             "SHARED_STATE_BACKEND_MIGRATED" => "true", "STATE_BACKENDS_MIGRATED" => "true",
+             "REMOVE_SHARED_STORAGE_ADMIN" => "true"}
+      out, err, status = Open3.capture3(env, "bash", "-c", script)
+      assert status.success?, err
+      assert_equal expected, out
+    end
+  end
+
   def test_each_environment_declares_its_dedicated_backend
     {"shared" => "craftedsignal-tfstate-shared-671785339580", "prod" => "craftedsignal-tfstate-prod-589210153874"}.each do |scope, bucket|
       source = File.read(File.join(ROOT, "terraform/environments/#{scope}/main.tf"))

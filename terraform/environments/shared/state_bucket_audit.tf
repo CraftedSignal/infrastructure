@@ -197,14 +197,13 @@ resource "google_project_service" "state_bucket_audit" {
   depends_on = [google_project_iam_member.terraform_service_usage]
 }
 
-# CI may create and read the audit controls, but cannot update or delete them.
-# Changes to this security configuration require a separately authorized
-# operator; retention is locked after creation.
+# CI maintains the managed metric filters and alert policies. Sink/bucket
+# rewrites and all deletion remain outside this role; retention stays locked.
 resource "google_project_iam_custom_role" "state_bucket_audit_config" {
   project     = var.project_id
   role_id     = "terraformStateBucketAuditConfig"
   title       = "Terraform state bucket audit configuration"
-  description = "Create and inspect dedicated state-audit configuration without changing or deleting existing controls."
+  description = "Maintain managed state-audit metrics and alerts without sink/bucket rewrites or deletion."
   permissions = [
     "logging.buckets.create",
     "logging.buckets.get",
@@ -212,12 +211,14 @@ resource "google_project_iam_custom_role" "state_bucket_audit_config" {
     "logging.logMetrics.create",
     "logging.logMetrics.get",
     "logging.logMetrics.list",
+    "logging.logMetrics.update",
     "logging.operations.get",
     "logging.sinks.create",
     "logging.sinks.get",
     "logging.sinks.list",
     "monitoring.alertPolicies.create",
     "monitoring.alertPolicies.get",
+    "monitoring.alertPolicies.update",
     "monitoring.notificationChannels.get",
     "monitoring.notificationChannels.list",
   ]
@@ -283,7 +284,10 @@ resource "google_logging_metric" "state_bucket_non_terraform_access" {
   bucket_name = google_logging_project_bucket_config.state_bucket_audit.name
   filter      = local.terraform_state_non_terraform_access_metric_filter
 
-  depends_on = [google_access_context_manager_service_perimeter.craftedsignal]
+  depends_on = [
+    google_project_iam_member.state_bucket_audit_config,
+    google_access_context_manager_service_perimeter.craftedsignal,
+  ]
 
   metric_descriptor {
     metric_kind  = "DELTA"
@@ -304,7 +308,10 @@ resource "google_logging_metric" "state_bucket_security_changes" {
   bucket_name = google_logging_project_bucket_config.state_bucket_audit.name
   filter      = local.terraform_state_bucket_security_changes_metric_filter
 
-  depends_on = [google_access_context_manager_service_perimeter.craftedsignal]
+  depends_on = [
+    google_project_iam_member.state_bucket_audit_config,
+    google_access_context_manager_service_perimeter.craftedsignal,
+  ]
 
   metric_descriptor {
     metric_kind  = "DELTA"

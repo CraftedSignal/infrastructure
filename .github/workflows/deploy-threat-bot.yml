@@ -272,7 +272,7 @@ jobs:
           {
             echo '## Threat Bot released image mirrored'
             echo "Immutable image: ${AR_REGISTRY}/${AR_IMAGE}@${DIGEST}"
-            echo 'Review the paired manifest, release record and exact validated configuration patch. After merge, dispatch action=deploy with version and configuration_revision empty.'
+            echo 'Review the paired manifest, release record and exact validated configuration patch. After merge, successful CI automatically deploys the reviewed production pins.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Recheck current main before operation

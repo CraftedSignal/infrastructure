@@ -47,6 +47,16 @@ resource "google_access_context_manager_access_level" "operator" {
 }
 
 locals {
+  # The pinned provider's managed audit-metric path; sink/bucket rewrites and
+  # deletion stay excluded, including when break-glass ingress is enabled.
+  terraform_shared_logging_methods = [
+    "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetSink",
+    "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink",
+    "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
+    "MetricsServiceV2.UpdateLogMetric",
+    "Operations.GetOperation",
+  ]
+
   vpcsc_wif_infra_principal    = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:CraftedSignal/infrastructure:ref:refs/heads/main"
   vpcsc_wif_platform_principal = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:CraftedSignal/platform:ref:refs/heads/main"
   vpcsc_infra_immutable_subjects = var.infrastructure_rebuild_cutover_enabled ? [
@@ -208,15 +218,9 @@ locals {
       source     = "*" # GitHub runner
       operations = {
         "artifactregistry.googleapis.com" = ["*"]
-        "logging.googleapis.com" = [
-          "ConfigServiceV2.ListBuckets",
-          "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetBucket",
-          "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink", "ConfigServiceV2.GetSink",
-          "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
-          "Operations.GetOperation",
-        ]
-        "monitoring.googleapis.com" = ["*"]
-        "storage.googleapis.com"    = ["*"]
+        "logging.googleapis.com"          = local.terraform_shared_logging_methods
+        "monitoring.googleapis.com"       = ["*"]
+        "storage.googleapis.com"          = ["*"]
       }
     }
     "platform-release" = {
@@ -413,14 +417,8 @@ locals {
     } : {}, local.breakglass_enabled ? {
     "terraform-shared" = merge(local.vpcsc_ingress_rules_base["terraform-shared"], {
       operations = merge(local.vpcsc_ingress_rules_base["terraform-shared"].operations, {
-        # The shared runner may create and read audit controls but cannot
-        # rewrite/delete them. CI may observe the organization sink only.
-        "logging.googleapis.com" = [
-          "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetSink",
-          "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink",
-          "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
-          "Operations.GetOperation",
-        ]
+        # Keep the normal shared metric boundary during recovery.
+        "logging.googleapis.com" = local.terraform_shared_logging_methods
       })
     })
     "breakglass-humans" = {
