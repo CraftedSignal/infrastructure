@@ -126,6 +126,18 @@ resource "google_monitoring_alert_policy" "runtime_security_failure_reason" {
   }
 }
 
+# GitHub starts the twice-daily scheduled scan up to half a day late and now and
+# then skips a slot, so two scans that both ran can lie more than a day apart
+# (27 hours measured). One skipped slot plus the longest delay seen is 35 hours:
+# the alert waits 36. A PromQL alert may look back at most 25 hours over a
+# log-based metric and hold its condition for at most 24, so the wait is the
+# sum of a lookback and a hold. A status that arrives in between ends the hold.
+locals {
+  runtime_security_absent_lookback_hours = 24
+  runtime_security_absent_hold_hours     = 12
+  runtime_security_absent_hours          = local.runtime_security_absent_lookback_hours + local.runtime_security_absent_hold_hours
+}
+
 resource "google_monitoring_alert_policy" "runtime_security_absent" {
   severity              = "WARNING"
   count                 = local.breakglass_enabled ? 1 : 0
@@ -135,19 +147,25 @@ resource "google_monitoring_alert_policy" "runtime_security_absent" {
   enabled               = var.runtime_security_monitoring_active
   notification_channels = [data.google_monitoring_notification_channel.shared_alerts.name]
   conditions {
-    display_name = "No scanner status for 23 hours"
-    condition_absent {
-      filter   = "resource.type = \"global\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.runtime_security_status.name}\""
-      duration = "82800s"
-      aggregations {
-        alignment_period   = "60s"
-        per_series_aligner = "ALIGN_SUM"
-      }
-      trigger { count = 1 }
+    display_name = "No scanner status for ${local.runtime_security_absent_hours} hours"
+    condition_prometheus_query_language {
+      query               = "absent_over_time(logging_googleapis_com:user_${google_logging_metric.runtime_security_status.name}{monitored_resource=\"global\"}[${local.runtime_security_absent_lookback_hours}h])"
+      duration            = "${local.runtime_security_absent_hold_hours * 3600}s"
+      evaluation_interval = "300s"
     }
   }
   documentation {
     mime_type = "text/markdown"
-    content   = "No runtime scanner status arrived for 23 hours. Check Actions admission, authentication, job execution, and Monitoring. Activate this policy only after a real status point has been observed. Scans are scheduled twice daily."
+    content   = <<-EOT
+      No runtime scanner status arrived for ${local.runtime_security_absent_hours} hours: neither a success nor a failure.
+
+      Scans are scheduled twice daily. GitHub starts them hours late and skips a slot now and then, which this wait already allows for, so by now at least two slots in a row have not reported.
+
+      1. Open the "Runtime artifact security" workflow in the Actions tab of the infrastructure repository. Is the workflow still enabled, and when did its last scheduled run start?
+      2. If a run started but wrote no status, read the step it stopped at: Actions admission, authentication to Google Cloud, job execution, or the status write to Logging.
+      3. Start a run by hand (Run workflow). This alert closes by itself once a status arrives.
+
+      Activate this policy only after a real status point has been observed.
+    EOT
   }
 }
