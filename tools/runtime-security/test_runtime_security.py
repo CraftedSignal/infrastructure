@@ -171,14 +171,37 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(security.pin_issues(records, pins)[0]["code"], "git_pin_drift")
         self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
 
-    def test_repository_configuration_loads_all_six_canonical_pins(self):
+    def test_repository_configuration_loads_all_seven_canonical_pins(self):
         root = Path(__file__).resolve().parents[2]
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         pins = security.load_pins(root, config)
-        self.assertEqual(len(pins), 6)
+        self.assertEqual(len(pins), 7)
         platform = json.loads((root / "k8s/charts/craftedsignal/release-prod.json").read_text())
         repository = platform["image"].split("@", 1)[0]
         self.assertEqual(pins[repository], {"image": platform["image"], "required": True})
+
+    def test_operator_recovery_pod_is_checked_against_its_reviewed_record(self):
+        root = Path(__file__).resolve().parents[2]
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        pins = security.load_pins(root, config)
+        reviewed = json.loads((root / "tools/threat-bot-recovery/utility-record.json").read_text())["image"]["reference"]
+        repository = reviewed.split("@", 1)[0]
+        # The utility runs only during operator maintenance, so its absence is not a failure.
+        self.assertEqual(pins[repository], {"image": reviewed, "required": False})
+
+        def maintenance(image):
+            item = pod()
+            item["metadata"].update(name="operator-maintenance-example", namespace="ti-bot")
+            item["status"]["containerStatuses"][0]["imageID"] = image
+            return security.gke_records([item], [node()])
+
+        utility = {repository: pins[repository]}
+        self.assertEqual(security.pin_issues(maintenance(reviewed), utility), [])
+        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(repository + "@" + OTHER), utility)],
+                         ["git_pin_drift"])
+        unreviewed = repository.rsplit("/", 1)[0] + "/unreviewed-utility@" + DIGEST
+        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(unreviewed), utility)],
+                         ["first_party_git_pin_missing"])
 
     def test_temporal_pin_reads_the_approved_server_image_and_checks_all_roles(self):
         root = Path(__file__).resolve().parents[2]

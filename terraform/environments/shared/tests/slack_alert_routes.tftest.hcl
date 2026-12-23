@@ -28,6 +28,7 @@ run "security_and_state_alerts_use_shared_slack" {
       google_monitoring_notification_channel.breakglass,
       google_monitoring_alert_policy.breakglass,
       google_monitoring_alert_policy.runtime_security_failure,
+      google_monitoring_alert_policy.runtime_security_failure_reason,
       google_monitoring_alert_policy.runtime_security_absent,
       google_monitoring_alert_policy.state_bucket_non_terraform_access,
       google_monitoring_alert_policy.state_bucket_security_changes,
@@ -39,6 +40,7 @@ run "security_and_state_alerts_use_shared_slack" {
       for channels in [
         google_monitoring_alert_policy.breakglass[0].notification_channels,
         google_monitoring_alert_policy.runtime_security_failure[0].notification_channels,
+        google_monitoring_alert_policy.runtime_security_failure_reason[0].notification_channels,
         google_monitoring_alert_policy.runtime_security_absent[0].notification_channels,
         google_monitoring_alert_policy.state_bucket_non_terraform_access.notification_channels,
         google_monitoring_alert_policy.state_bucket_security_changes.notification_channels,

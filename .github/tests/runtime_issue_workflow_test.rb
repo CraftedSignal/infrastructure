@@ -1,5 +1,6 @@
 require "minitest/autorun"
 require "yaml"
+require "json"
 require "tmpdir"
 require "open3"
 require "fileutils"
@@ -40,12 +41,19 @@ class RuntimeIssueWorkflowTest < Minitest::Test
       fake = File.join(dir, "gcloud")
       File.write(fake, "#!/bin/sh\nprintf '%s\n' \"$*\" > \"$CAPTURE\"\nprintf 'SYNTHETIC_PRIVATE_DIAGNOSTIC\n' >&2\nexit \"$FAKE_EXIT\"\n")
       FileUtils.chmod(0o755, fake)
-      [["success", "success", "success"], ["failure", "success", "failure"], ["success", "failure", "failure"], ["skipped", "skipped", "failure"]].each do |scan, archive, expected|
+      reports = File.join(dir, "runtime-security-123-1")
+      FileUtils.mkdir_p(reports)
+      File.write(File.join(reports, "summary.json"), JSON.generate("passed" => false, "high_critical" => 0, "issues" => [{"code" => "first_party_git_pin_missing", "resource" => "gke/SYNTHETIC_PRIVATE_NAMESPACE/pod", "actual" => "SYNTHETIC_PRIVATE_IMAGE"}]))
+      [["success", "success", "success", ""], ["failure", "success", "failure", "first_party_git_pin_missing"], ["success", "failure", "failure", "private_archive_failed"], ["skipped", "skipped", "failure", "private_archive_failed,scan_not_run"]].each do |scan, archive, expected, reason|
         env = {"PATH" => "#{dir}:#{ENV.fetch('PATH')}", "RUNNER_TEMP" => dir, "GITHUB_RUN_ID" => "123", "GITHUB_RUN_ATTEMPT" => "1", "GITHUB_WORKSPACE" => File.expand_path("../..", __dir__), "GITHUB_REPOSITORY" => "CraftedSignal/infrastructure", "GITHUB_SHA" => "a" * 40, "GH_TOKEN" => "fixture", "SCAN_OUTCOME" => scan, "ARCHIVE_OUTCOME" => archive, "CAPTURE" => File.join(dir, "sent"), "FAKE_EXIT" => "0"}
         out, err, status = Open3.capture3(env, "bash", "-c", sender.fetch("run"))
         assert status.success?
         refute_match(/SYNTHETIC_PRIVATE/, out + err)
-        assert_includes File.read(env.fetch("CAPTURE")), expected
+        sent = File.read(env.fetch("CAPTURE"))
+        refute_match(/SYNTHETIC_PRIVATE/, sent)
+        payload = sent[/\{.*\}/]
+        assert_equal({"status" => expected, "reason" => reason, "run_id" => "123", "run_attempt" => "1"}, JSON.parse(payload))
+        assert_equal "runtime-security-status #{payload} --project=craftedsignal-shared --payload-type=json", sent.sub(/\Alogging write /, "").strip
         env["FAKE_EXIT"] = "1"
         out, err, status = Open3.capture3(env, "bash", "-c", sender.fetch("run"))
         refute status.success?
