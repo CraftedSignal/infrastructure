@@ -49,7 +49,10 @@ actual execution are verified.
 * Actual digest/platform pairs are deduplicated, retaining their workload uses.
   All observed known first-party artifacts are compared with their current Git
   pins. Missing required app/Threat Bot/notifier/Temporal artifacts, drift or untracked
-  first-party repositories fail. First-party pins currently describe single
+  first-party repositories fail. An image is first-party when its registry
+  belongs to a scanned project (the `cloud_run` projects in `config.json`), in
+  any Artifact Registry location or legacy Container Registry host.
+  First-party pins currently describe single
   platform manifests; a future index/child-manifest mismatch needs explicit
   verification rather than silently accepting a different digest.
   The private Temporal server pin reads the approved release tag and digest
@@ -192,3 +195,16 @@ maintenance, so the pin is not required: its absence passes, the reviewed
 digest passes, and any other digest of that repository reports drift. Another
 first-party image started by hand still reports a missing reviewed pin; give it
 a reviewed record and a pin here before running it across a scheduled scan.
+
+One first-party image has no Git pin by design. The public feed site is rebuilt
+and deployed by the protected site workflow of the feed repository on every
+publication, and Terraform leaves that image to the workflow, so each scan sees
+a new digest. `workflow_releases` in `config.json` records this: the
+repository, the one Cloud Run service that may run it, and the workflow that
+owns its releases. The image passes the pin check only as a revision of that
+service; the same image in a pod, a job or another service reports a missing
+reviewed pin, and so does any other repository of that registry. The scan does
+not verify which workflow run produced the served digest. Its vulnerability
+scan is unchanged. A malformed declaration, one outside the scanned projects,
+or one for a repository that also has a pin fails the scan with
+`invalid_first_party_policy`.

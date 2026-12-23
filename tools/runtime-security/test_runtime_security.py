@@ -21,6 +21,8 @@ OTHER = "sha256:" + "b" * 64
 APP = "europe-west1-docker.pkg.dev/example/shared/app"
 IMAGE = APP + "@" + DIGEST
 REGION = "projects/example/locations/europe-west1"
+CONFIG = json.loads((Path(__file__).parent / "config.json").read_text())
+POLICY = security.first_party_policy(CONFIG)
 
 
 def pod():
@@ -168,8 +170,104 @@ class InventoryTests(unittest.TestCase):
     def test_pin_drift_and_missing_required_artifact_are_failures(self):
         records = security.gke_records([pod()], [node()])
         pins = {APP: {"image": APP + "@" + OTHER, "required": True}}
-        self.assertEqual(security.pin_issues(records, pins)[0]["code"], "git_pin_drift")
-        self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
+        self.assertEqual(security.pin_issues(records, pins, POLICY)[0]["code"], "git_pin_drift")
+        self.assertEqual(security.pin_issues([], pins, POLICY)[0]["code"], "required_artifact_missing")
+
+    def test_registries_of_every_scanned_project_are_first_party(self):
+        policy = security.first_party_policy({"cloud_run": [{"project": "example-prod", "region": "europe-west1"},
+                                                              {"project": "example-shared", "region": "europe-west1"}]})
+
+        def codes(repository):
+            record = {"image": repository + "@" + DIGEST, "resource": "gke/production/fixture"}
+            return [issue["code"] for issue in security.pin_issues([record], {}, policy)]
+
+        for repository in ("europe-west1-docker.pkg.dev/example-shared/tools/unreviewed",
+                           "europe-west1-docker.pkg.dev/example-prod/site/unreviewed",
+                           "europe-docker.pkg.dev/example-prod/site/unreviewed",
+                           "gcr.io/example-prod/unreviewed",
+                           "eu.gcr.io/example-prod/unreviewed"):
+            with self.subTest(first_party=repository):
+                self.assertEqual(codes(repository), ["first_party_git_pin_missing"])
+        for repository in ("europe-west1-docker.pkg.dev/example-prod-mirror/site/image",
+                           "europe-west1-docker.pkg.dev/other/example-prod/image",
+                           "europe-west1-artifactregistry.gcr.io/gke-release/gke-release/pause",
+                           "registry.example.com/example-prod/image",
+                           "docker.io/library/example-prod"):
+            with self.subTest(foreign=repository):
+                self.assertEqual(codes(repository), [])
+
+    def test_workflow_released_image_passes_only_as_a_revision_of_its_service(self):
+        service = "projects/example-prod/locations/europe-west1/services/site-prod"
+        repository = "europe-west1-docker.pkg.dev/example-prod/site/site"
+        policy = security.first_party_policy({
+            "cloud_run": [{"project": "example-prod", "region": "europe-west1"}],
+            "workflow_releases": [{"repository": repository, "service": service,
+                                   "workflow": "example/site/.github/workflows/site.yml"}]})
+
+        def codes(resource, image=repository + "@" + DIGEST):
+            return [issue["code"] for issue in security.pin_issues([{"image": image, "resource": resource}], {}, policy)]
+
+        self.assertEqual(codes(service + "/revisions/site-prod-00042-abc"), [])
+        # Every release is a new digest; the declaration names the owner, not one image.
+        self.assertEqual(codes(service + "/revisions/site-prod-00043-def", repository + "@" + OTHER), [])
+        for resource in ("gke/production/site",
+                         service + "-copy/revisions/site-prod-copy-00001-abc",
+                         service.replace("/services/", "/jobs/"),
+                         service.replace("europe-west1", "europe-west4") + "/revisions/site-prod-00001-abc"):
+            with self.subTest(resource=resource):
+                self.assertEqual(codes(resource), ["first_party_git_pin_missing"])
+        self.assertEqual(codes(service + "/revisions/site-prod-00042-abc", repository + "-preview@" + DIGEST),
+                         ["first_party_git_pin_missing"], "another repository of the same registry is not released by the workflow")
+
+    def test_first_party_policy_fails_closed_on_malformed_or_conflicting_declarations(self):
+        scope = [{"project": "example-prod", "region": "europe-west1"}]
+        service = "projects/example-prod/locations/europe-west1/services/site-prod"
+        repository = "europe-west1-docker.pkg.dev/example-prod/site/site"
+        good = {"repository": repository, "service": service, "workflow": "example/site/.github/workflows/site.yml"}
+        security.first_party_policy({"cloud_run": scope, "workflow_releases": [good]})
+        cases = {
+            "releases are not a list": {"cloud_run": scope, "workflow_releases": good},
+            "release is not an object": {"cloud_run": scope, "workflow_releases": [repository]},
+            "unknown key": {"cloud_run": scope, "workflow_releases": [dict(good, digest=DIGEST)]},
+            "missing owner workflow": {"cloud_run": scope, "workflow_releases": [{k: v for k, v in good.items() if k != "workflow"}]},
+            "empty owner workflow": {"cloud_run": scope, "workflow_releases": [dict(good, workflow="")]},
+            "repository carries a digest": {"cloud_run": scope, "workflow_releases": [dict(good, repository=repository + "@" + DIGEST)]},
+            "repository outside the scanned projects": {"cloud_run": scope, "workflow_releases": [
+                dict(good, repository="europe-west1-docker.pkg.dev/other/site/site")]},
+            "service is a revision": {"cloud_run": scope, "workflow_releases": [dict(good, service=service + "/revisions/site-prod-00001-abc")]},
+            "service is a job": {"cloud_run": scope, "workflow_releases": [dict(good, service=service.replace("/services/", "/jobs/"))]},
+            "repository declared twice": {"cloud_run": scope, "workflow_releases": [good, dict(good, service=service + "-two")]},
+            "repository also has a git pin": {"cloud_run": scope, "workflow_releases": [good],
+                                              "pins": [{"repository": repository, "source": "site.tf"}]},
+            "repository is a pin alias": {"cloud_run": scope, "workflow_releases": [good],
+                                          "pins": [{"repository": repository + "-new", "repository_aliases": [repository], "source": "site.tf"}]},
+            "no scanned project": {"cloud_run": []},
+            "project is not a project id": {"cloud_run": [{"project": "Example/Prod", "region": "europe-west1"}]},
+        }
+        for name, config in cases.items():
+            with self.subTest(name=name), self.assertRaisesRegex(security.Incomplete, "^invalid_first_party_policy$"):
+                security.first_party_policy(config)
+
+    def test_repository_configuration_covers_the_prod_registry_and_the_site_release(self):
+        root = Path(__file__).resolve().parents[2]
+        service = "projects/craftedsignal-prod/locations/europe-west1/services/feed-site-prod"
+        site = "europe-west1-docker.pkg.dev/craftedsignal-prod/feed-site/feed-site"
+
+        def codes(resource, image=site + "@" + DIGEST):
+            return [issue["code"] for issue in security.pin_issues([{"image": image, "resource": resource}], {}, POLICY)]
+
+        self.assertEqual(codes(service + "/revisions/feed-site-prod-00001-abc"), [])
+        self.assertEqual(codes("gke/ti-bot/fixture"), ["first_party_git_pin_missing"])
+        self.assertEqual(codes(service + "/revisions/feed-site-prod-00001-abc", site + "-unreviewed@" + DIGEST),
+                         ["first_party_git_pin_missing"])
+        self.assertEqual(codes("gke/production/fixture", "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/unreviewed@" + DIGEST),
+                         ["first_party_git_pin_missing"])
+        # The declaration exists because Terraform leaves this one image to the
+        # site workflow. When Terraform owns the image again, pin it instead.
+        module = (root / "terraform/modules/feed-site/main.tf").read_text()
+        self.assertIn('repository_id = "feed-site"', module)
+        self.assertRegex(module, r'name\s+= "feed-site-prod"')
+        self.assertIn("ignore_changes = [template[0].containers[0].image", module)
 
     def test_repository_configuration_loads_all_seven_canonical_pins(self):
         root = Path(__file__).resolve().parents[2]
@@ -196,11 +294,11 @@ class InventoryTests(unittest.TestCase):
             return security.gke_records([item], [node()])
 
         utility = {repository: pins[repository]}
-        self.assertEqual(security.pin_issues(maintenance(reviewed), utility), [])
-        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(repository + "@" + OTHER), utility)],
+        self.assertEqual(security.pin_issues(maintenance(reviewed), utility, POLICY), [])
+        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(repository + "@" + OTHER), utility, POLICY)],
                          ["git_pin_drift"])
         unreviewed = repository.rsplit("/", 1)[0] + "/unreviewed-utility@" + DIGEST
-        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(unreviewed), utility)],
+        self.assertEqual([issue["code"] for issue in security.pin_issues(maintenance(unreviewed), utility, POLICY)],
                          ["first_party_git_pin_missing"])
 
     def test_temporal_pin_reads_the_approved_server_image_and_checks_all_roles(self):
@@ -245,7 +343,7 @@ class InventoryTests(unittest.TestCase):
             item["status"]["containerStatuses"][0].update(name=role, imageID="docker-pullable://" + expected)
             pods.append(item)
         records = security.gke_records(pods, [node()])
-        self.assertEqual(security.pin_issues(records, pins), [])
+        self.assertEqual(security.pin_issues(records, pins, POLICY), [])
         images = security.deduplicate(records)
         self.assertEqual(len(images), 1)
         self.assertEqual({use["container"] for use in images[0]["uses"]}, set(roles))
@@ -255,11 +353,11 @@ class InventoryTests(unittest.TestCase):
                 drift = list(records)
                 actual = repository + "@" + OTHER
                 drift[index] = dict(drift[index], image=actual)
-                self.assertEqual(security.pin_issues(drift, pins), [{"code": "git_pin_drift",
+                self.assertEqual(security.pin_issues(drift, pins, POLICY), [{"code": "git_pin_drift",
                     "resource": "gke/temporal-system/temporal-" + role, "expected": expected, "actual": actual}])
-        self.assertEqual(security.pin_issues([], pins), [{"code": "required_artifact_missing", "expected": expected}])
+        self.assertEqual(security.pin_issues([], pins, POLICY), [{"code": "required_artifact_missing", "expected": expected}])
         unknown = repository + "-unreviewed@" + digest
-        self.assertEqual(security.pin_issues([dict(records[0], image=unknown)], pins), [
+        self.assertEqual(security.pin_issues([dict(records[0], image=unknown)], pins, POLICY), [
             {"code": "first_party_git_pin_missing", "resource": records[0]["resource"], "actual": unknown},
             {"code": "required_artifact_missing", "expected": expected}])
 
@@ -294,12 +392,12 @@ class InventoryTests(unittest.TestCase):
             pins = security.load_pins(fixture, {"pins": [pin]})
             self.assertEqual(pins, {repository: {"image": repository + "@" + DIGEST, "required": True}})
             actual = {"image": repository + "@" + DIGEST, "resource": "gke/ti-bot/fixture"}
-            self.assertEqual(security.pin_issues([actual], pins), [])
+            self.assertEqual(security.pin_issues([actual], pins, POLICY), [])
             drift = dict(actual, image=repository + "@" + OTHER)
-            self.assertEqual(security.pin_issues([drift], pins)[0]["code"], "git_pin_drift")
-            self.assertEqual(security.pin_issues([], pins)[0]["code"], "required_artifact_missing")
+            self.assertEqual(security.pin_issues([drift], pins, POLICY)[0]["code"], "git_pin_drift")
+            self.assertEqual(security.pin_issues([], pins, POLICY)[0]["code"], "required_artifact_missing")
             legacy = repository.rsplit("/", 1)[0] + "/ti-bot"
-            issues = security.pin_issues([dict(actual, image=legacy + "@" + DIGEST)], pins)
+            issues = security.pin_issues([dict(actual, image=legacy + "@" + DIGEST)], pins, POLICY)
             self.assertEqual({item["code"] for item in issues}, {"first_party_git_pin_missing", "required_artifact_missing"})
 
     def test_threat_bot_rejects_missing_legacy_ambiguous_and_unapproved_pins(self):
