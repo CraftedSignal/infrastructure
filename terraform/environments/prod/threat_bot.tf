@@ -1,8 +1,16 @@
 # Threat Bot sends its per-item quality-gate and extraction prompts to Vertex AI
 # batch inference, which is billed at half the online rate. Batch jobs read
 # their JSONL input from and write their predictions to this bucket. The data is
-# public threat intelligence, and the objects are only needed until Threat Bot has
-# read the job's results.
+# public threat intelligence.
+#
+# A job's output is the only copy of its paid answers until Threat Bot has
+# stored each one, which it does when its queue next reaches the item. The
+# queue held about 4,000 items in December 2026 and came back to an item about
+# once a day, and until CraftedSignal/threat-bot#155 an item that waited behind
+# another one did not store its answer at all. With objects deleted after 7 days,
+# answers that had been read several times were lost on the eighth day
+# (2026-12-23). 30 days leaves room for a long queue or a paused source. Deleted
+# objects stay restorable for 7 more days (the bucket's soft delete policy).
 resource "google_storage_bucket" "ti_bot_batch" {
   project  = var.project_id
   name     = "${var.project_id}-ti-bot-batch"
@@ -21,7 +29,7 @@ resource "google_storage_bucket" "ti_bot_batch" {
       type = "Delete"
     }
     condition {
-      age = 7
+      age = 30
     }
   }
 }
