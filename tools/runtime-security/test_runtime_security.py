@@ -2,6 +2,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -37,6 +38,135 @@ def pod():
 
 def node():
     return {"metadata": {"name": "node-a"}, "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64"}}}
+
+
+class RolloutGraceTests(unittest.TestCase):
+    """A merged pin runs only after the deploy that follows the merge."""
+
+    REPOSITORY = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/app"
+    MERGED = 1_800_000_000
+    PREVIOUS, CURRENT, FOREIGN = ("sha256:" + letter * 64 for letter in "abc")
+
+    def git(self, root, *args, when=None):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                   GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.com",
+                   GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.com")
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = "@%d +0000" % when
+        subprocess.run(["git", "-C", str(root), *args], check=True, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def history(self, directory, write, pin, edits):
+        """Commit each (seconds after the merge, digest, note) as one revision of the pin source."""
+        root = Path(directory) / "repository"
+        root.mkdir()
+        self.git(root, "init", "--quiet", "--initial-branch=main")
+        for offset, digest, note in edits:
+            (root / pin["source"]).write_text(write(self.REPOSITORY + "@" + digest, note))
+            self.git(root, "add", pin["source"])
+            self.git(root, "commit", "--quiet", "-m", note, when=self.MERGED + offset)
+        return root
+
+    def manifest(self, edits):
+        pin = {"repository": self.REPOSITORY, "source": "deployment.yaml", "required": True}
+        return pin, lambda image, note: "# " + note + "\nimage: " + image + "\n", edits
+
+    def record(self, edits):
+        pin = {"repository": self.REPOSITORY, "source": "release.json", "json_key": "image", "required": True}
+        return pin, lambda image, note: json.dumps({"image": image, "note": note}), edits
+
+    def codes(self, pins, digest):
+        running = {"image": self.REPOSITORY + "@" + digest, "resource": "gke/production/app"}
+        return [issue["code"] for issue in security.pin_issues([running], pins, POLICY)]
+
+    def test_previous_pin_passes_only_while_its_replacement_rolls_out(self):
+        released = [(-86400, self.PREVIOUS, "old release"), (0, self.CURRENT, "new release")]
+        for kind in (self.manifest, self.record):
+            pin, write, edits = kind(released)
+            with self.subTest(kind=kind.__name__), tempfile.TemporaryDirectory() as directory:
+                root = self.history(directory, write, pin, edits)
+                config = {"pins": [pin]}
+                rolling = security.load_pins(root, config, now=self.MERGED + 300)
+                self.assertEqual(rolling[self.REPOSITORY], {
+                    "image": self.REPOSITORY + "@" + self.CURRENT, "required": True,
+                    "rolling_out_from": self.REPOSITORY + "@" + self.PREVIOUS})
+                self.assertEqual(self.codes(rolling, self.PREVIOUS), [])
+                self.assertEqual(self.codes(rolling, self.CURRENT), [])
+                self.assertEqual(self.codes(rolling, self.FOREIGN), ["git_pin_drift"])
+                # A rollout that has not finished within the grace is a real drift.
+                for now in (self.MERGED + security.ROLLOUT_GRACE_SECONDS, self.MERGED + 86400):
+                    late = security.load_pins(root, config, now=now)
+                    self.assertEqual(late[self.REPOSITORY], {"image": self.REPOSITORY + "@" + self.CURRENT, "required": True})
+                    self.assertEqual(self.codes(late, self.PREVIOUS), ["git_pin_drift"])
+                # A commit dated after the scan gives no grace.
+                self.assertEqual(self.codes(security.load_pins(root, config, now=self.MERGED - 60), self.PREVIOUS), ["git_pin_drift"])
+                # Without a scan time the pins come from the working tree alone.
+                self.assertEqual(security.load_pins(root, config)[self.REPOSITORY],
+                                 {"image": self.REPOSITORY + "@" + self.CURRENT, "required": True})
+
+    def test_grace_starts_when_the_pin_changed_not_when_its_file_was_last_edited(self):
+        pin, write, edits = self.manifest([(-86400, self.PREVIOUS, "old release"), (0, self.CURRENT, "new release"),
+                                           (1500, self.CURRENT, "comment only")])
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.history(directory, write, pin, edits)
+            self.assertEqual(self.codes(security.load_pins(root, {"pins": [pin]}, now=self.MERGED + 1700), self.PREVIOUS), [])
+            self.assertEqual(self.codes(security.load_pins(root, {"pins": [pin]}, now=self.MERGED + 1900), self.PREVIOUS),
+                             ["git_pin_drift"], "an unrelated edit of the file must not restart the grace")
+
+    def test_only_the_image_the_pin_replaced_is_accepted(self):
+        pin, write, edits = self.manifest([(-172800, self.FOREIGN, "older release"), (-86400, self.PREVIOUS, "old release"),
+                                           (0, self.CURRENT, "new release")])
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.history(directory, write, pin, edits)
+            pins = security.load_pins(root, {"pins": [pin]}, now=self.MERGED + 300)
+            self.assertEqual(self.codes(pins, self.PREVIOUS), [])
+            self.assertEqual(self.codes(pins, self.FOREIGN), ["git_pin_drift"])
+
+    def test_unknown_history_gives_no_grace(self):
+        pin, write, edits = self.manifest([(-86400, self.PREVIOUS, "old release"), (0, self.CURRENT, "new release")])
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.history(directory, write, pin, edits)
+            config, now = {"pins": [pin]}, self.MERGED + 300
+            scenarios = {}
+            # The checkout holds one commit: the replaced image is not known.
+            shallow = Path(directory) / "shallow"
+            self.git(Path(directory), "clone", "--quiet", "--depth", "1", root.as_uri(), str(shallow))
+            scenarios["shallow checkout"] = shallow
+            # Two commits are enough to know it.
+            enough = Path(directory) / "enough"
+            self.git(Path(directory), "clone", "--quiet", "--depth", "2", root.as_uri(), str(enough))
+            self.assertEqual(self.codes(security.load_pins(enough, config, now=now), self.PREVIOUS), [])
+            # Not a checkout at all.
+            plain = Path(directory) / "plain"
+            plain.mkdir()
+            (plain / pin["source"]).write_text((root / pin["source"]).read_text())
+            scenarios["no repository"] = plain
+            # The working tree differs from the commit: its pin was never reviewed in Git.
+            dirty = Path(directory) / "dirty"
+            self.git(Path(directory), "clone", "--quiet", root.as_uri(), str(dirty))
+            (dirty / pin["source"]).write_text(write(self.REPOSITORY + "@" + self.FOREIGN, "local edit"))
+            for name, checkout in scenarios.items():
+                with self.subTest(name=name):
+                    pins = security.load_pins(checkout, config, now=now)
+                    self.assertNotIn("rolling_out_from", pins[self.REPOSITORY])
+                    self.assertEqual(self.codes(pins, self.PREVIOUS), ["git_pin_drift"])
+            edited = security.load_pins(dirty, config, now=now)
+            self.assertEqual(edited[self.REPOSITORY], {"image": self.REPOSITORY + "@" + self.FOREIGN, "required": True})
+            self.assertEqual(self.codes(edited, self.CURRENT), ["git_pin_drift"])
+
+    def test_an_unreadable_earlier_revision_gives_no_grace(self):
+        pin, write, edits = self.manifest([(0, self.CURRENT, "new release")])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repository"
+            root.mkdir()
+            self.git(root, "init", "--quiet", "--initial-branch=main")
+            (root / pin["source"]).write_text("# no image yet\n")
+            self.git(root, "add", pin["source"])
+            self.git(root, "commit", "--quiet", "-m", "placeholder", when=self.MERGED - 86400)
+            (root / pin["source"]).write_text(write(self.REPOSITORY + "@" + self.CURRENT, "first release"))
+            self.git(root, "commit", "--quiet", "-am", "first release", when=self.MERGED)
+            pins = security.load_pins(root, {"pins": [pin]}, now=self.MERGED + 300)
+            self.assertEqual(pins[self.REPOSITORY], {"image": self.REPOSITORY + "@" + self.CURRENT, "required": True})
 
 
 class InventoryTests(unittest.TestCase):

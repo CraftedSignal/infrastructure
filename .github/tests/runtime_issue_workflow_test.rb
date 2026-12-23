@@ -62,6 +62,17 @@ class RuntimeIssueWorkflowTest < Minitest::Test
     end
   end
 
+  # The scanner reads from Git history when a pin changed and which image it
+  # replaced. A single-commit checkout cannot answer, and every pin merge would
+  # report drift until its rollout had finished.
+  def test_scan_checkout_holds_the_history_the_rollout_grace_reads
+    scanner = File.read(File.expand_path("../../tools/runtime-security/runtime_security.py", __dir__))
+    history = scanner[/^PIN_HISTORY = (\d+)$/, 1].to_i
+    checkout = @workflow.dig("jobs", "scan", "steps").find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+    assert_operator history, :>=, 2
+    assert_equal history, checkout.dig("with", "fetch-depth")
+  end
+
   def test_scheduled_scanner_has_public_identity_guard_and_no_public_findings
     assert_equal [{"cron" => "17 4,16 * * *"}], @workflow.fetch("on", @workflow[true]).fetch("schedule")
     jobs = @workflow.fetch("jobs")
