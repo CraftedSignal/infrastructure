@@ -1124,17 +1124,28 @@ jobs:
         if: ${{ always() && matrix.environment == 'prod' && steps.auth.outcome == 'success' }}
         env:
           PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_PROD }}
+          HUMAN_OPERATOR_EMAIL: ${{ secrets.HUMAN_OPERATOR_EMAIL }}
         run: |
           set -euo pipefail
           umask 077
           audit_log=$(mktemp "$RUNNER_TEMP/human-access.XXXXXXXX")
           trap 'rm -f "$audit_log"' EXIT
-          if ! gcloud projects get-iam-policy "$PROJECT_ID" --format=json 2> "$audit_log" | \
-            python3 "$GITHUB_WORKSPACE/scripts/check-human-prod-access.py" >> "$audit_log" 2>&1; then
+          # While the committed stage-1 default still tracks the operator's
+          # Owner, that one membership is a warning. Anything else fails.
+          set +e
+          gcloud projects get-iam-policy "$PROJECT_ID" --format=json 2> "$audit_log" | \
+            python3 "$GITHUB_WORKSPACE/scripts/check-human-prod-access.py" \
+              --stage-one-config "$GITHUB_WORKSPACE/terraform/environments/prod/human_access.tf" >> "$audit_log" 2>&1
+          results=("${PIPESTATUS[@]}")
+          set -e
+          if [[ "${results[0]}" == 0 && "${results[1]}" == 0 ]]; then
+            echo 'Production human access audit clean.'
+          elif [[ "${results[0]}" == 0 && "${results[1]}" == 3 ]]; then
+            echo '::warning::Human production access is still at migration stage 1: the operator keeps the standing Owner role that Terraform tracks. No other direct human privilege was found. See docs/human-production-access.md.'
+          else
             echo '::error::Production human access audit failed; confidential policy diagnostics are not published'
             exit 1
           fi
-          echo 'Production human access audit clean.'
 
   # Summary job
   summary:
