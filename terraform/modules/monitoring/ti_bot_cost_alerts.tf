@@ -1,15 +1,25 @@
 locals {
+  ti_bot_grounding_repair_stages = "grounding_repair|grounding_recheck"
+  ti_bot_grounding_all_stages    = "grounding|${local.ti_bot_grounding_repair_stages}"
+
   ti_bot_llm_calls_metric_filter = "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/${google_logging_metric.ti_bot_llm_calls.name}\""
-  ti_bot_grounding_repair_filter = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"grounding_repair|grounding_recheck\")"
-  ti_bot_grounding_all_filter    = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"grounding|grounding_repair|grounding_recheck\")"
+  ti_bot_grounding_repair_filter = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"${local.ti_bot_grounding_repair_stages}\")"
+  ti_bot_grounding_all_filter    = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"${local.ti_bot_grounding_all_stages}\")"
 
   # One repair round per rejected brief keeps repair/recheck at or below two
   # thirds of grounding calls. From 2026-11-15 to 2026-12-23 a normal day ran
   # at 0.50 to 0.60. The three periods above 0.65 over a day were a repair
   # loop, a writer/checker conflict and a backlog of retried items.
-  ti_bot_grounding_cost_window = "86400s"
+  ti_bot_grounding_cost_window = "1d"
   ti_bot_grounding_cost_share  = 0.65
   ti_bot_grounding_cost_calls  = 600
+
+  # The same call counts as the filters above, as PromQL: a day's sum of the
+  # log-based counter. Both thresholds in one expression return one series, so
+  # one opening sends one notification.
+  ti_bot_llm_calls_promql     = "logging_googleapis_com:user_${google_logging_metric.ti_bot_llm_calls.name}{monitored_resource=\"k8s_container\",stage=~\"%s\"}"
+  ti_bot_grounding_repair_day = "sum(increase(${format(local.ti_bot_llm_calls_promql, local.ti_bot_grounding_repair_stages)}[${local.ti_bot_grounding_cost_window}]))"
+  ti_bot_grounding_all_day    = "sum(increase(${format(local.ti_bot_llm_calls_promql, local.ti_bot_grounding_all_stages)}[${local.ti_bot_grounding_cost_window}]))"
 
   ti_bot_retained_retry_thresholds = {
     retained           = 20
@@ -24,47 +34,18 @@ resource "google_monitoring_alert_policy" "ti_bot_grounding_cost" {
   project      = var.project_id
   display_name = "TI-bot sustained grounding repair cost (${var.environment})"
   severity     = "WARNING"
-  combiner     = "AND"
+  combiner     = "OR"
 
   depends_on = [time_sleep.ti_bot_cost_metric_propagation]
 
   conditions {
-    display_name = "Repair/recheck exceeds ${local.ti_bot_grounding_cost_share * 100}% of grounding calls over a day"
-    condition_threshold {
-      filter             = local.ti_bot_grounding_repair_filter
-      denominator_filter = local.ti_bot_grounding_all_filter
-      comparison         = "COMPARISON_GT"
-      threshold_value    = local.ti_bot_grounding_cost_share
-      duration           = "1800s"
-
-      aggregations {
-        alignment_period     = local.ti_bot_grounding_cost_window
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
-      }
-      denominator_aggregations {
-        alignment_period     = local.ti_bot_grounding_cost_window
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
-      }
-      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
-    }
-  }
-
-  conditions {
-    display_name = "More than ${local.ti_bot_grounding_cost_calls} repair/recheck calls in a day"
-    condition_threshold {
-      filter          = local.ti_bot_grounding_repair_filter
-      comparison      = "COMPARISON_GT"
-      threshold_value = local.ti_bot_grounding_cost_calls
-      duration        = "1800s"
-
-      aggregations {
-        alignment_period     = local.ti_bot_grounding_cost_window
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
-      }
-      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
+    display_name = "Repair/recheck above ${local.ti_bot_grounding_cost_share * 100}% of grounding calls and above ${local.ti_bot_grounding_cost_calls} calls over a day"
+    # A user-defined log-based metric can be alerted on for 25 hours at most:
+    # the day window plus this duration must stay within that.
+    condition_prometheus_query_language {
+      query               = "(${local.ti_bot_grounding_repair_day} / ${local.ti_bot_grounding_all_day} > ${local.ti_bot_grounding_cost_share}) and (${local.ti_bot_grounding_repair_day} > ${local.ti_bot_grounding_cost_calls})"
+      duration            = "1800s"
+      evaluation_interval = "300s"
     }
   }
 
