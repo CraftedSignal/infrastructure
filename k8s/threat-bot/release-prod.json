@@ -1,47 +1,47 @@
 {
   "config_sha256": "3eb267aa70e98922b4fcafc441cb611fd42280e8e983e63159daad596b8d0fb3",
   "image": {
-    "digest": "sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
+    "digest": "sha256:b97f3743e17e1aadd9be501f2f20fec5f611d7bc653557700ed20f91209f8a9b",
     "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
   },
   "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
   "schema_version": 3,
   "source": {
     "repository": "CraftedSignal/threat-bot",
-    "sha": "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+    "sha": "eb7f91a298331786848e83bd43297e64e40ed8b3"
   },
   "status": "desired-manifest",
   "upstream": {
-    "image": "ghcr.io/craftedsignal/threat-bot@sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
-    "image_digest": "sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55",
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:b97f3743e17e1aadd9be501f2f20fec5f611d7bc653557700ed20f91209f8a9b",
+    "image_digest": "sha256:b97f3743e17e1aadd9be501f2f20fec5f611d7bc653557700ed20f91209f8a9b",
     "platform": "linux/amd64",
     "repository": "CraftedSignal/threat-bot",
-    "revision": "d0db653f1b39b620dacdc968024f83db08b5c4ed",
+    "revision": "eb7f91a298331786848e83bd43297e64e40ed8b3",
     "schema_version": 1,
-    "version": "v0.2.9",
+    "version": "v0.2.38",
     "workflow": ".github/workflows/release.yml"
   },
   "validator": {
     "evidence": {
-      "image-attestation.json": "38ad3999d42732640e379ca3329c47d830dcab00e541f22157d8c431cfb9550f",
-      "image-digest.txt": "8c16142854b3d80b07545facc76bc20a213043c4a4a02ac8e6917c201f7d8f08",
-      "inspection.json": "d460e9aa4827208b5d77e76f71e6b1e3d3047c8bbe54e71d34f325abe58e4f15",
-      "mirror-inspection.json": "0431157441a47d6b7bfcf0887316053b248d284994b6bc26b94f935e3e4f095b",
+      "image-attestation.json": "08c6d9c047a13a9903c9e3a3be8815047fccce1c18838804664ed84cfcfe559b",
+      "image-digest.txt": "78b7804b19c74f93835ae339bdea7334591a24da47df9d15eca1f8ad95630c60",
+      "inspection.json": "d0e9bcede215a712ec32cd9d1c812b210b5b0989c1a6fbe4d9a894de9bd175bd",
+      "mirror-inspection.json": "3df737f50fd895a0c7758e13cbdf2b22c511b76273f9b6275e899d4d3a411020",
       "offline-config.txt": "dc2e4236f3ad74e54760a7b0676b0691aa87932a45492a20feac2dd61557e5fb",
-      "offline-version.txt": "904c6ec5a193212fad29d2787a5b3afa6a9d19c11e34faea11aa4abcd79d7fe4",
-      "operator-identity.json": "1d7e43d68f4637aa0f0386ce043e93fbc40bb6a5d97e966b3d6c9b5d4806fddf",
-      "release-record-attestation.json": "48ac487d111c8f56723b42993e57d9e1965054d43c172c6ae6a7cc3d4cbfe358",
-      "release-record.json": "1a6db6b3841e11baa29678389040481c5a6efd7c51b2735c6a467f94abe3ec72",
-      "source-proof.json": "035d26b9eeaab7cd86d1c834ce99f97fe71b0fc46a9427f6e150fb523f3698df",
-      "tool-versions.json": "bfb01a42442c94ba3218be34661873820e3db666e77c7898836e823abd0e2584",
-      "trivy-full.json": "3fe24e9fe4f0bce140c7ec8213cd3de6367f60c4c0cbfd168196ac1d05d4b46c",
-      "trivy-policy.json": "fbbac5a8a90f932509b0b084c09be4752608c8837dbc2d5bc60d43d6c24510b1"
+      "offline-version.txt": "53dd4248d2c07c895a14038e2a54ea712e73f0a0fb37e20600b0d4e6be183243",
+      "operator-identity.json": "1ddc529eb946ca6408333b14a90acbb475149b0ca1dab08743f77a0d08d07232",
+      "release-record-attestation.json": "734e30343293cf372d8e63013321eebf3085c991cb657e27253a347e2899d385",
+      "release-record.json": "54d9a731dae4220d6248c08fc4dbb9db9b02cd74d1deed869e796646eccd3ad4",
+      "source-proof.json": "98a621bb4a93cf75f4701a6aab6d37ab83f13d35ce1b95f90b546d52053847c9",
+      "tool-versions.json": "15476e773089c5c25c40e1a3eaa2eb8c401a753362a63b784b0a44bc71532b25",
+      "trivy-full.json": "283a4a808bb9580764ebbe894f5285b49df9aa4045e2ff519fab9835702d41e4",
+      "trivy-policy.json": "504a7cc6ce13ae187d352de99a81beedb03529d8a2097943a7137bf3559cac30"
     },
     "kind": "local-operator",
     "principal_kind": "user",
     "principal_sha256": "d6fc925f95590d6706411f814ee1a14a28eaf6197ce5d236cc7044f6145eb9de",
     "repository": "CraftedSignal/infrastructure",
-    "sha": "e007aeae4e57a9be7ddc7fce919ed362d4704369",
-    "validated_at": "2026-11-29T10:34:19Z"
+    "sha": "83a7390bf422ed835247a31c5e0ac39aefd6984c",
+    "validated_at": "2026-12-05T22:31:53Z"
   }
 }

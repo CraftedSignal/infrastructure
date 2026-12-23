@@ -17,12 +17,14 @@
 # ------------------------------------------------------------------------------
 server:
   image:
-    repository: temporalio/server
+    repository: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/temporal-server
     # 1.32.2 retains the PostgreSQL 1.19 / visibility 1.14 schema already
     # applied in production. Its versioned SQL subtrees are identical to
     # 1.31.5, so this upgrade requires no migration. For future upgrades,
     # compare schema requirements first; auto-management stays disabled.
-    tag: 1.32.2@sha256:7bf69188a6232fea14869b9cef3d94aa82a1601d99517f7e86c71f22da4e0670
+    # Source-level warning fixes retain the upstream schema and require the
+    # established first-party Binary Authorization attestation.
+    tag: 1.32.2-craftedsignal.3@sha256:e95aab7fb120fe2d732956e23e023951759d8f5d399c2aaa1e668b28f4d17520
     pullPolicy: IfNotPresent
 
   # Explicitly run without an authorizer: the frontend is fenced by the

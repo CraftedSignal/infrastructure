@@ -35,9 +35,8 @@ variable "authorized_networks" {
     cidr = string
     name = string
   }))
-  # Operator addresses belong in private inputs, not public source. Empty means
-  # no public control-plane IP clients; IAM-authorized DNS access is separate.
-  default = []
+  # Require an explicit private value: omission must never erase existing CIDRs.
+  # An explicitly empty list means no public control-plane IP clients.
 
   validation {
     condition = alltrue([

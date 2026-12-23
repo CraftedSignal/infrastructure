@@ -44,6 +44,7 @@ locals {
             OR protoPayload.methodName="storage.buckets.update"
             OR protoPayload.methodName="storage.buckets.delete"
             OR protoPayload.methodName="storage.buckets.setIamPolicy"
+            OR protoPayload.methodName="storage.setIamPermissions"
           )
         )
       )
@@ -134,6 +135,7 @@ locals {
             OR protoPayload.methodName="storage.buckets.update"
             OR protoPayload.methodName="storage.buckets.delete"
             OR protoPayload.methodName="storage.buckets.setIamPolicy"
+            OR protoPayload.methodName="storage.setIamPermissions"
           )
         )
       )
@@ -158,6 +160,7 @@ locals {
         OR protoPayload.methodName="storage.buckets.update"
         OR protoPayload.methodName="storage.buckets.delete"
         OR protoPayload.methodName="storage.buckets.setIamPolicy"
+        OR protoPayload.methodName="storage.setIamPermissions"
       )
     )
     OR (${local.terraform_state_org_project_iam_filter})

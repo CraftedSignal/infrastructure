@@ -86,6 +86,7 @@ updates:
       - "/k8s/base"
       - "/k8s/temporal"
       - "/tools/kms-version-cleanup"
+      - "/tools/temporal-server"
     schedule:
       interval: "weekly"
       day: "monday"

@@ -231,6 +231,18 @@ locals {
         "artifactregistry.googleapis.com" = ["*"]
       }
     }
+    "runtime-security-report-archive" = {
+      identities = ["serviceAccount:sa-runtime-security@${var.project_id}.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_shared]
+      source     = "*"
+      operations = { "storage.googleapis.com" = ["google.storage.objects.create"] }
+    }
+    "runtime-security-status" = {
+      identities = ["serviceAccount:sa-runtime-security@${var.project_id}.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_shared]
+      source     = "*"
+      operations = { "logging.googleapis.com" = ["LoggingServiceV2.WriteLogEntries"] }
+    }
     "github-wif-runtime-security" = {
       identities = ["principal://iam.googleapis.com/projects/671785339580/locations/global/workloadIdentityPools/runtime-security/subject/repo:${var.github_repo}:ref:refs/heads/main"]
       resources  = [local.vpcsc_shared]

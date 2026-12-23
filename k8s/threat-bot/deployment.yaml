@@ -5,7 +5,7 @@ metadata:
   namespace: ti-bot
   annotations:
     threat-bot.craftedsignal.io/source-repository: "CraftedSignal/threat-bot"
-    threat-bot.craftedsignal.io/source-revision: "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+    threat-bot.craftedsignal.io/source-revision: "eb7f91a298331786848e83bd43297e64e40ed8b3"
   labels:
     app.kubernetes.io/name: ti-bot
 spec:
@@ -21,7 +21,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ti-bot
-        app.kubernetes.io/version: "d0db653f1b39b620dacdc968024f83db08b5c4ed"
+        app.kubernetes.io/version: "eb7f91a298331786848e83bd43297e64e40ed8b3"
     spec:
       serviceAccountName: ti-bot
       automountServiceAccountToken: false
@@ -34,8 +34,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ti-bot
-          # Source: CraftedSignal/threat-bot@d0db653f1b39b620dacdc968024f83db08b5c4ed. Digest-pinned release.
-          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:bd5a15699062e4b6d502c9042b1053a6e37f10ae3bcd3f496b98934996984c55
+          # Source: CraftedSignal/threat-bot@eb7f91a298331786848e83bd43297e64e40ed8b3. Digest-pinned release.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:b97f3743e17e1aadd9be501f2f20fec5f611d7bc653557700ed20f91209f8a9b
           imagePullPolicy: IfNotPresent
           args: ["-config=/app/config/config.yaml", "run"]
           securityContext:
@@ -44,7 +44,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
-            # Have the Go GC aim below the 512Mi limit instead of letting the
+            # Have the Go GC aim below the 1Gi limit instead of letting the
             # heap reach twice its live size between collections.
             - name: GOMEMLIMIT
               value: "384MiB"
@@ -99,7 +99,7 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 384Mi
+              memory: 1Gi
             limits:
               cpu: 500m
               memory: 1Gi

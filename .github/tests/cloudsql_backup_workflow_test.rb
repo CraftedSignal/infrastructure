@@ -36,6 +36,31 @@ class CloudSqlBackupWorkflowTest < Minitest::Test
     refute_includes role, "monitoring.alertPolicies"
   end
 
+  def test_sdk_setup_avoids_optional_project_reads_and_commands_keep_explicit_projects
+    workflows = [WORKFLOW_PATH, File.join(ROOT, "tools/private-controller/backup/cloudsql-backup-check.yml")]
+    workflows.each do |path|
+      workflow = YAML.safe_load(File.read(path), aliases: true)
+      steps = workflow.fetch("jobs").fetch("check-production-backups").fetch("steps")
+      setup = steps.find { |step| step["uses"].to_s.start_with?("google-github-actions/setup-gcloud@") }
+      refute setup.fetch("with", {}).key?("project_id"), "#{path}: setup must not probe optional project metadata"
+    end
+
+    workflow = YAML.safe_load(File.read(WORKFLOW_PATH), aliases: true)
+    run = workflow.fetch("jobs").fetch("check-production-backups").fetch("steps").find do |step|
+      step["name"] == "Check and record automated backup freshness"
+    end.fetch("run")
+    runners = [run, File.read(File.join(ROOT, "tools/private-controller/backup/check_backup.sh"))]
+    runners.each do |runner|
+      commands = runner.gsub(/\\\n/, " ").lines.grep(/\bgcloud (sql backups list|logging write)\b/)
+      assert_equal 2, commands.length
+      commands.each { |command| assert_includes command, '--project="$PROJECT_ID"' }
+    end
+
+    source = File.read(TERRAFORM_PATH)
+    permissions = source.match(/permissions = \[(.*?)\]/m)[1].scan(/"([^"]+)"/).flatten
+    assert_equal %w[cloudsql.backupRuns.list cloudsql.instances.get logging.logEntries.create serviceusage.services.use], permissions.sort
+  end
+
   def test_monitoring_alert_covers_stale_check_results
     source = File.read(MONITORING_PATH)
     alert = source.match(/resource "google_monitoring_alert_policy" "cloudsql_backup_recency" \{(.*?)\n\}/m)[1]

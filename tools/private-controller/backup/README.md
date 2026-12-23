@@ -8,6 +8,12 @@ The copied source gate pins the infrastructure repository identity and, as curre
 
 Configure GCP workload identity federation to accept only the intended **numeric** controller repository and owner IDs, private repository visibility, main ref, exact workflow identity and appropriate event/environment claims where available. Validate the actual OIDC claims and provider conditions before applying; do not rely solely on a mutable repository name or workflow-side checks. Bind the new principal only to the existing `sa-cloudsql-backup-checker` service account, whose existing custom role has `cloudsql.backupRuns.list`, `cloudsql.instances.get`, `serviceusage.services.use`, and `logging.logEntries.create`. Check VPC Service Controls ingress and any required service-perimeter changes. No Terraform/IAM trust change is provided here: numeric controller identity, approved federation conditions and live perimeter behavior are not yet available.
 
+Both checker commands select the project explicitly. Keep `project_id` unset on
+`setup-gcloud`: setting a CLI default project also probes Resource Manager project
+and environment-tag metadata. Those optional probes are not backup checks and do
+not justify expanding the checker role. Actual backup-list and log-write failures
+remain errors, and this does not change any federation or perimeter prerequisite.
+
 Before enabling, verify private runner availability and billing, required source checks and approvals, workflow/OIDC claim restrictions, independent absence monitoring, and alert routing. Test read/query and log behavior with a non-production fixture or separately authorized controlled test. GitHub concurrency groups are repository-local, so the old and new schedules do not serialize with one another: coordinate a freeze/drain and explicit cutover, check for an observed successful new run and delivered test alert, then retire old trust only after verification. If the new run does not work, restore the old schedule/trust and investigate. Resolve the source gate's public-only behavior and transition ordering deliberately; do not turn the infrastructure repository public while production automation still depends on its private-only workflow.
 
 Local checks: `python3 -m unittest discover -s tools/private-controller/backup/tests -v` from the infrastructure repository root. These simulate the cloud CLI; they do not validate GitHub Actions, OIDC, actual GCP access, alert delivery or restoration.

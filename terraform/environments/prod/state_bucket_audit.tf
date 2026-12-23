@@ -25,6 +25,7 @@ locals {
       OR protoPayload.methodName="storage.buckets.update"
       OR protoPayload.methodName="storage.buckets.delete"
       OR protoPayload.methodName="storage.buckets.setIamPolicy"
+      OR protoPayload.methodName="storage.setIamPermissions"
     )
   EOT
 
