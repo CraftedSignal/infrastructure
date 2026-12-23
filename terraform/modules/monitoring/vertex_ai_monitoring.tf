@@ -16,17 +16,38 @@ resource "google_monitoring_alert_policy" "vertex_ai_request_errors" {
   severity     = "WARNING"
   combiner     = "OR"
 
+  # Vertex AI records a request that its client closed as HTTP 499. The bot
+  # closes the request it has in flight when a deploy restarts it, so one 499
+  # says nothing about the model: 3 of 3 in six weeks up to 2026-12-23 were
+  # single requests. A client that keeps abandoning requests is still reported.
   conditions {
-    display_name = "Any non-429 4xx or 5xx model response in 5 minutes"
+    display_name = "Any 4xx or 5xx model response other than 429 and 499 in 5 minutes"
 
     condition_threshold {
-      filter          = "${local.vertex_publisher_errors_filter} AND metric.labels.response_code!=\"429\""
+      filter          = "${local.vertex_publisher_errors_filter} AND metric.labels.response_code!=\"429\" AND metric.labels.response_code!=\"499\""
       comparison      = "COMPARISON_GT"
       threshold_value = 0
       duration        = "0s"
 
       aggregations {
         alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  conditions {
+    display_name = "At least five client-closed (HTTP 499) model requests in 15 minutes"
+
+    condition_threshold {
+      filter          = "${local.vertex_publisher_invocations_filter} AND metric.labels.response_code=\"499\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 4
+      duration        = "0s"
+
+      aggregations {
+        alignment_period     = "900s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
@@ -42,7 +63,7 @@ resource "google_monitoring_alert_policy" "vertex_ai_request_errors" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Vertex AI foundation-model invocations returned a non-429 HTTP 4xx/5xx response. Inspect the model invocation and response_code labels in Cloud Monitoring; use the Vertex AI Model observability dashboard to distinguish invalid requests, capacity errors, and service failures. HTTP 429 responses have a separate throttling alert."
+    content   = "Vertex AI foundation-model invocations returned an HTTP 4xx/5xx response, or the client closed five or more of its own requests in 15 minutes. Inspect the response_code label of the model invocations in Cloud Monitoring; the Vertex AI Model observability dashboard tells invalid requests (400) from capacity errors and service failures (5xx). HTTP 429 responses have a separate throttling alert. HTTP 499 means the caller closed the request: the bot does that to the request in flight when a deploy restarts it, so a single 499 does not alert. Five in 15 minutes mean the caller is abandoning requests: check the bot for restarts and for `llm usage` entries with an `error_kind`."
   }
 }
 

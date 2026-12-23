@@ -33,3 +33,44 @@ run "throttling_warns_on_sustained_volume_and_exhausted_retries" {
     error_message = "A TI-bot online request that ultimately returns 429 must alert immediately."
   }
 }
+
+# A client that closes its own request is recorded by Vertex AI as HTTP 499.
+# The bot does that to the request in flight when a deploy restarts it, so one
+# such response says nothing about the model. The ways this could go wrong:
+# one 499 opens the alert again, another error class stops alerting on its
+# first response, or a client that keeps abandoning requests goes unreported.
+run "request_errors_alert_on_model_errors_not_on_one_client_cancel" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.vertex_ai_request_errors.conditions) == 2 &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[0].condition_threshold[0].threshold_value == 0 &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[0].condition_threshold[0].aggregations[0].alignment_period == "300s" &&
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.conditions[0].condition_threshold[0].filter, "response_code=monitoring.regex.full_match(\"4..|5..\")") &&
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.conditions[0].condition_threshold[0].filter, "response_code!=\"429\"") &&
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.conditions[0].condition_threshold[0].filter, "response_code!=\"499\"")
+    )
+    error_message = "Any single 4xx or 5xx model response must alert, except throttling (429) and a request the client closed (499)."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].threshold_value == 4 &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].aggregations[0].alignment_period == "900s" &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM" &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" &&
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].filter, "model_invocation_count") &&
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.conditions[1].condition_threshold[0].filter, "response_code=\"499\"")
+    )
+    error_message = "Five or more client-closed requests in 15 minutes must still alert: a restart closes the one or two requests in flight, not five."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_monitoring_alert_policy.vertex_ai_request_errors.documentation[0].content, "499") &&
+      google_monitoring_alert_policy.vertex_ai_request_errors.alert_strategy[0].auto_close == "3600s"
+    )
+    error_message = "The notification must say what a 499 is, and the policy must keep closing by itself."
+  }
+}
