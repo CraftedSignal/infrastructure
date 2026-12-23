@@ -3,14 +3,23 @@ locals {
   ti_bot_grounding_repair_filter = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"grounding_repair|grounding_recheck\")"
   ti_bot_grounding_all_filter    = "${local.ti_bot_llm_calls_metric_filter} AND metric.labels.stage=monitoring.regex.full_match(\"grounding|grounding_repair|grounding_recheck\")"
 
+  # One repair round per rejected brief keeps repair/recheck at or below two
+  # thirds of grounding calls. From 2026-11-15 to 2026-12-23 a normal day ran
+  # at 0.50 to 0.60. The three periods above 0.65 over a day were a repair
+  # loop, a writer/checker conflict and a backlog of retried items.
+  ti_bot_grounding_cost_window = "86400s"
+  ti_bot_grounding_cost_share  = 0.65
+  ti_bot_grounding_cost_calls  = 600
+
   ti_bot_retained_retry_thresholds = {
     retained           = 20
     repeated_grounding = 10
   }
 }
 
-# Individual grounding refusals are expected content decisions. Warn only when
-# repair/recheck dominates grounding work at a material, sustained call volume.
+# Individual grounding refusals are expected content decisions, and one poll
+# can reject most of its items. Warn only when repair/recheck dominates
+# grounding work over a full day at a material call volume.
 resource "google_monitoring_alert_policy" "ti_bot_grounding_cost" {
   project      = var.project_id
   display_name = "TI-bot sustained grounding repair cost (${var.environment})"
@@ -20,21 +29,21 @@ resource "google_monitoring_alert_policy" "ti_bot_grounding_cost" {
   depends_on = [time_sleep.ti_bot_cost_metric_propagation]
 
   conditions {
-    display_name = "Repair/recheck exceeds half of grounding calls"
+    display_name = "Repair/recheck exceeds ${local.ti_bot_grounding_cost_share * 100}% of grounding calls over a day"
     condition_threshold {
       filter             = local.ti_bot_grounding_repair_filter
       denominator_filter = local.ti_bot_grounding_all_filter
       comparison         = "COMPARISON_GT"
-      threshold_value    = 0.5
+      threshold_value    = local.ti_bot_grounding_cost_share
       duration           = "1800s"
 
       aggregations {
-        alignment_period     = "1800s"
+        alignment_period     = local.ti_bot_grounding_cost_window
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
       denominator_aggregations {
-        alignment_period     = "1800s"
+        alignment_period     = local.ti_bot_grounding_cost_window
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
@@ -43,15 +52,15 @@ resource "google_monitoring_alert_policy" "ti_bot_grounding_cost" {
   }
 
   conditions {
-    display_name = "More than 30 repair/recheck calls per thirty minutes"
+    display_name = "More than ${local.ti_bot_grounding_cost_calls} repair/recheck calls in a day"
     condition_threshold {
       filter          = local.ti_bot_grounding_repair_filter
       comparison      = "COMPARISON_GT"
-      threshold_value = 30
+      threshold_value = local.ti_bot_grounding_cost_calls
       duration        = "1800s"
 
       aggregations {
-        alignment_period     = "1800s"
+        alignment_period     = local.ti_bot_grounding_cost_window
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
@@ -69,25 +78,28 @@ resource "google_monitoring_alert_policy" "ti_bot_grounding_cost" {
   documentation {
     mime_type = "text/markdown"
     content   = <<-EOT
-      TI-bot repair/recheck calls exceeded 50% of grounding work and 30 calls
-      per rolling 30 minutes, with both conditions persisting for 30 minutes.
-      This is a cost warning about aggregate repeated model work.
+      TI-bot spent an abnormal share of its grounding work on repair for a
+      full day. Over a rolling 24 hours, repair and re-check calls were more
+      than ${local.ti_bot_grounding_cost_share * 100}% of all grounding calls and more than ${local.ti_bot_grounding_cost_calls}.
 
-      1. Open the **TI-bot Paid Work — ${var.environment}** dashboard. Compare
-         stage/mode call rates and input/output/thinking token totals.
-      2. In Logs Explorer use resource.type="k8s_container",
-         resource.labels.namespace_name="ti-bot", jsonPayload.msg="llm usage".
-         Inspect grounding_repair/grounding_recheck, request_key, source_id and
-         usage_event_id there to distinguish repeated identical requests from
-         new sources. These identifiers deliberately are not metric labels.
-      3. Inspect retained retry outcomes and checkpoint/cache policy. Reuse
-         successful assembly and corrected evidence before repeating paid work.
-         Preserve grounding checks and publication quality gates.
+      One repair round per rejected brief cannot pass 67%, and a normal day
+      runs at 50 to 60%. At this level nearly every first check was rejected,
+      or items went through several repair rounds. One busy poll cannot cause it.
 
-      Call counts are log events. Token totals use reported provider usage;
-      cached tokens are a subset of input tokens. No currency estimate is made.
-      Batch completion can produce bursts; the sustained volume guard reduces
-      burst noise and keeps isolated content decisions quiet.
+      1. Find the finding class that drives it. In Logs Explorer use
+         resource.labels.namespace_name="ti-bot",
+         jsonPayload.msg="grounding initial assessment" and
+         jsonPayload.grounded=false, then compare finding_categories (field
+         and kind). One class far above the rest is a writer/checker conflict
+         or a rendering defect to fix in the bot.
+      2. Look for repeated rounds: jsonPayload.msg="retaining ungrounded item for retry"
+         and "quarantined ungrounded brief". Their issues show what the
+         re-check kept rejecting. Many lines with attempt 2 are a retried backlog.
+      3. Open the **TI-bot Paid Work — ${var.environment}** dashboard for call
+         and token totals by stage.
+
+      Keep the grounding checks and publication quality gates as they are.
+      Call counts are log events; no currency estimate is made.
     EOT
   }
 }
