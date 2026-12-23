@@ -1875,585 +1875,68 @@ resource "google_monitoring_alert_policy" "k8s_cluster_warnings" {
 # Monitor for security-relevant events in audit logs
 ################################################################################
 
-# Alert: IAM policy changes
-# Any IAM modification should be reviewed for unauthorized access. Google's
-# system identities (service-agent-manager@system.gserviceaccount.com granting
-# service agents their roles) are left out: those grants aren't ours to review.
-# Note: google_logging_metric.iam_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "iam_changes" {
-  display_name = "IAM Policy Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "IAM policy modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        protoPayload.@type="type.googleapis.com/google.cloud.audit.AuditLog"
-        AND (
-          protoPayload.methodName="SetIamPolicy"
-          OR protoPayload.methodName="SetIAMPolicy"
-          OR protoPayload.methodName=~"SetIamPolicy$"
-          OR protoPayload.methodName=~"SetIAMPolicy$"
-        )
-        AND NOT protoPayload.authenticationInfo.principalEmail=~"@system[.]gserviceaccount[.]com$"
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s" # 24 hours - security alerts need human review
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## IAM Policy Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the actor and change were authorized
-      2. If unauthorized, investigate potential compromise
-      3. Consider reverting unauthorized changes immediately
-    EOT
-    mime_type = "text/markdown"
-  }
+# Alerts on audited changes: IAM, ownership, custom roles, audit configuration,
+# firewall, VPC, routes, Cloud SQL, buckets and Compute Engine. The module is
+# shared with the shared project. The log metrics of the same names
+# (google_logging_metric.iam_changes and so on) still exist for CIS benchmark
+# compliance.
+module "change_alerts" {
+  source                         = "../change-alerts"
+  project_id                     = var.project_id
+  environment                    = var.environment
+  notification_channels          = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+  critical_notification_channels = local.critical_alert_channels
 }
 
-# Alert: Firewall rule changes
-# Network security changes should be audited
-# Note: google_logging_metric.firewall_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "firewall_changes" {
-  display_name = "Firewall Rule Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Firewall rule modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        resource.type="gce_firewall_rule"
-        AND (
-          protoPayload.methodName:"compute.firewalls.patch"
-          OR protoPayload.methodName:"compute.firewalls.insert"
-          OR protoPayload.methodName:"compute.firewalls.delete"
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s" # 24 hours - security alerts need human review
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Firewall Rule Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the change was authorized
-      2. Check if any new ports were exposed to the internet
-      3. Revert unauthorized changes immediately
-    EOT
-    mime_type = "text/markdown"
-  }
+# The ten policies were single resources here until the module existed.
+moved {
+  from = google_monitoring_alert_policy.iam_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["iam_changes"]
 }
 
-# Alert: Audit configuration changes
-# CIS 2.1 - Changes to audit logging configuration should be reviewed
-# Note: google_logging_metric.audit_config_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "audit_config_changes" {
-  display_name = "Audit Config Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Audit configuration modification detected"
-    condition_matched_log {
-      filter = "protoPayload.methodName=\"SetIamPolicy\" AND protoPayload.serviceData.policyDelta.auditConfigDeltas:*"
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Audit Configuration Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the change was authorized
-      2. Ensure audit logging is still comprehensive
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.firewall_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["firewall_changes"]
 }
 
-# Alert: Project ownership changes
-# CIS 2.4 - Project owner changes should be closely monitored
-# Note: google_logging_metric.project_ownership_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "project_ownership_changes" {
-  display_name = "Project Ownership Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Project ownership modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        (protoPayload.serviceName="cloudresourcemanager.googleapis.com")
-        AND (
-          ProjectOwnership OR projectOwnerInvitee
-          OR (protoPayload.serviceData.policyDelta.bindingDeltas.action="REMOVE" AND protoPayload.serviceData.policyDelta.bindingDeltas.role="roles/owner")
-          OR (protoPayload.serviceData.policyDelta.bindingDeltas.action="ADD" AND protoPayload.serviceData.policyDelta.bindingDeltas.role="roles/owner")
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Project Ownership Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** Critical (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the change was authorized by an existing owner
-      2. If unauthorized, revoke access immediately
-      3. Review audit logs for other suspicious activity by the actor
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.audit_config_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["audit_config_changes"]
 }
 
-# Alert: Custom role changes
-# CIS 2.6 - Custom IAM role modifications should be audited
-# Note: google_logging_metric.custom_role_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "custom_role_changes" {
-  display_name = "Custom Role Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Custom IAM role modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        resource.type="iam_role"
-        AND (
-          protoPayload.methodName="google.iam.admin.v1.CreateRole"
-          OR protoPayload.methodName="google.iam.admin.v1.DeleteRole"
-          OR protoPayload.methodName="google.iam.admin.v1.UpdateRole"
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Custom Role Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Review the permissions included in the role
-      2. Verify the change was authorized
-      3. Check for overly permissive roles
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.project_ownership_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["project_ownership_changes"]
 }
 
-# Alert: VPC network changes
-# CIS 2.9 - Network changes can expose infrastructure
-# Note: google_logging_metric.vpc_network_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "vpc_network_changes" {
-  display_name = "VPC Network Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "VPC network modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        resource.type="gce_network"
-        AND (
-          protoPayload.methodName:"compute.networks.insert"
-          OR protoPayload.methodName:"compute.networks.patch"
-          OR protoPayload.methodName:"compute.networks.delete"
-          OR protoPayload.methodName:"compute.networks.removePeering"
-          OR protoPayload.methodName:"compute.networks.addPeering"
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## VPC Network Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Check for new peering connections to unknown networks
-      2. Verify the change was authorized and matches Terraform state
-      3. Review network topology for unintended exposure
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.custom_role_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["custom_role_changes"]
 }
 
-# Alert: VPC route changes
-# CIS 2.8 - Route changes can redirect traffic
-# Note: google_logging_metric.vpc_route_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "vpc_route_changes" {
-  display_name = "VPC Route Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "VPC route modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        resource.type="gce_route"
-        AND (
-          protoPayload.methodName:"compute.routes.delete"
-          OR protoPayload.methodName:"compute.routes.insert"
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## VPC Route Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the route change was authorized
-      2. Check for routes that redirect traffic to unexpected destinations
-      3. Ensure the change matches Terraform state
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.vpc_network_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["vpc_network_changes"]
 }
 
-# Alert: Cloud SQL configuration changes
-# CIS 2.11 - SQL config changes may weaken security posture
-# Note: google_logging_metric.sql_config_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "sql_config_changes" {
-  display_name = "Cloud SQL Config Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Cloud SQL configuration modification detected"
-    condition_matched_log {
-      filter = "protoPayload.methodName=\"cloudsql.instances.update\""
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Cloud SQL Configuration Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Check if SSL, backup, or network settings were weakened
-      2. Verify the change was authorized and matches Terraform state
-      3. Review database flags for security-relevant changes
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.vpc_route_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["vpc_route_changes"]
 }
 
-# Alert: Bucket IAM permission changes
-# CIS 2.10 - Storage permission changes may expose sensitive data
-# Note: google_logging_metric.bucket_permission_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "bucket_permission_changes" {
-  display_name = "Bucket Permission Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "Bucket IAM permission modification detected"
-    condition_matched_log {
-      filter = "resource.type=\"gcs_bucket\" AND protoPayload.methodName=\"storage.setIamPermissions\""
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = local.critical_alert_channels
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Bucket Permission Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** High (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Check if public access was granted (allUsers, allAuthenticatedUsers)
-      2. Verify the change was authorized
-      3. Review bucket contents for sensitive data exposure risk
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.sql_config_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["sql_config_changes"]
 }
 
-# Alert: Compute Engine configuration changes
-# CIS 2.12 - Compute instance changes should be audited
-# Note: google_logging_metric.compute_config_changes still exists for CIS benchmark compliance
-resource "google_monitoring_alert_policy" "compute_config_changes" {
-  display_name = "Compute Engine Config Changes (${var.environment})"
-  project      = var.project_id
-  combiner     = "OR"
+moved {
+  from = google_monitoring_alert_policy.bucket_permission_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["bucket_permission_changes"]
+}
 
-  conditions {
-    display_name = "Compute Engine configuration modification detected"
-    condition_matched_log {
-      filter = <<-EOT
-        resource.type="gce_instance"
-        AND (
-          protoPayload.methodName:"compute.instances.insert"
-          OR protoPayload.methodName:"compute.instances.delete"
-          OR protoPayload.methodName:"compute.instances.setMachineType"
-          OR protoPayload.methodName:"compute.instances.start"
-          OR protoPayload.methodName:"compute.instances.stop"
-        )
-        AND NOT protoPayload.authenticationInfo.principalEmail=~"container-engine-robot"
-        AND NOT (
-          protoPayload.methodName="v1.compute.instances.insert"
-          AND protoPayload.authenticationInfo.principalEmail="cloud-kubernetes-cluster-server@system.gserviceaccount.com"
-          AND protoPayload.metadata.isKubernetesControlPlaneVM="true"
-          AND protoPayload.metadata.parentResource.parentResourceType="gke_cluster"
-        )
-      EOT
-
-      label_extractors = {
-        "actor"    = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
-        "method"   = "EXTRACT(protoPayload.methodName)"
-        "resource" = "EXTRACT(protoPayload.resourceName)"
-      }
-    }
-  }
-
-  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
-
-  alert_strategy {
-    notification_prompts = ["OPENED"]
-    auto_close           = "86400s"
-
-    notification_rate_limit {
-      period = "300s"
-    }
-  }
-
-  documentation {
-    content   = <<-EOT
-      ## Compute Engine Configuration Change Alert
-
-      **Environment:** ${var.environment}
-      **Severity:** Medium (Security)
-
-      **Actor:** $${log.extracted_label.actor}
-      **Method:** $${log.extracted_label.method}
-      **Resource:** $${log.extracted_label.resource}
-
-      ### Investigation Steps
-      1. Verify the change was authorized
-      2. Check if the change matches Terraform state
-    EOT
-    mime_type = "text/markdown"
-  }
+moved {
+  from = google_monitoring_alert_policy.compute_config_changes
+  to   = module.change_alerts.google_monitoring_alert_policy.change["compute_config_changes"]
 }
 
 # Alert: Authentication failure spike
