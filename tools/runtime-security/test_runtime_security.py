@@ -677,6 +677,77 @@ class CloudRunScopeTests(unittest.TestCase):
                 self.assertEqual(summary["complete"], issue_count == 0)
 
 
+class CloudRunRolloutTests(unittest.TestCase):
+    """A deploy that happens to run during the scan is no finding."""
+
+    SERVICE = REGION + "/services/site"
+    SCOPE = {"cloud_run": [{"project": "example", "region": "europe-west1"}]}
+
+    def collect(self, service_states, revision_states=({},), fail_reread=False):
+        """Inventory one service whose successive reads are `service_states`."""
+        test, pauses, reads = self, [], {"service": 0, "revision": 0}
+        def answer(states, key, name, containers=None):
+            state = dict(states[min(reads[key], len(states) - 1)], name=name)
+            reads[key] += 1
+            return dict(state, containers=containers) if containers else state
+        traffic = [{"revision": "site-two", "percent": 100}]
+        class Client:
+            def kube_list(self, kind):
+                return [node()] if kind == "nodes" else [pod()]
+            def cloud_run_state(self, _project):
+                return {"state": "ENABLED", "service": "projects/123/services/run.googleapis.com", "checked_at": "2026-12-23T00:00:00Z"}
+            def list(self, path, key):
+                return [dict(answer(service_states, "service", test.SERVICE), trafficStatuses=traffic)] if key == "services" else []
+            def get(self, name):
+                if name == test.SERVICE:
+                    if fail_reread:
+                        raise security.Incomplete("cloud_run_api_failed")
+                    return dict(answer(service_states, "service", name), trafficStatuses=traffic)
+                test.assertEqual(name, test.SERVICE + "/revisions/site-two")
+                return answer(revision_states, "revision", name, [{"name": "web", "image": APP + "@" + OTHER}])
+        records, issues, _ = security.collect(Client(), self.SCOPE, pause=pauses.append)
+        served = [r["image"] for r in records if r["kind"] == "serving_revision"]
+        return served, [issue["code"] for issue in issues], pauses, reads
+
+    def test_scan_waits_for_a_service_that_is_being_deployed(self):
+        rolling, done = {"reconciling": True}, {}
+        served, issues, pauses, reads = self.collect([rolling, rolling, done])
+        self.assertEqual((served, issues), ([APP + "@" + OTHER], []))
+        self.assertEqual(pauses, [security.SETTLE_POLL_SECONDS] * 2)
+        self.assertEqual(reads["service"], 3)
+
+    def test_scan_waits_for_a_serving_revision_that_is_not_ready(self):
+        served, issues, pauses, _ = self.collect([{}], [{"reconciling": True}, {}])
+        self.assertEqual((served, issues), ([APP + "@" + OTHER], []))
+        self.assertEqual(pauses, [security.SETTLE_POLL_SECONDS])
+
+    def test_settled_services_cost_no_time(self):
+        served, issues, pauses, reads = self.collect([{}])
+        self.assertEqual((served, issues, pauses), ([APP + "@" + OTHER], [], []))
+        self.assertEqual(reads, {"service": 1, "revision": 1})
+
+    def test_rollout_that_does_not_finish_is_still_reported(self):
+        allowance = security.SETTLE_WAIT_SECONDS // security.SETTLE_POLL_SECONDS
+        served, issues, pauses, reads = self.collect([{"reconciling": True}])
+        self.assertEqual((served, issues), ([], ["cloud_run_reconciling"]))
+        self.assertEqual(len(pauses), allowance)
+        self.assertEqual(reads["service"], allowance + 1)
+        # The allowance is the scan's, not each resource's: a revision that
+        # never becomes ready cannot add its own on top of the service's.
+        served, issues, pauses, _ = self.collect([{"reconciling": True}] * 3 + [{}], [{"reconciling": True}])
+        self.assertEqual((served, issues), ([], ["cloud_run_reconciling"]))
+        self.assertEqual(len(pauses), allowance)
+
+    def test_failed_or_foreign_reread_fails_closed(self):
+        served, issues, pauses, _ = self.collect([{"reconciling": True}], fail_reread=True)
+        self.assertEqual((served, issues, len(pauses)), ([], ["cloud_run_api_failed"], 1))
+        class Other:
+            def get(self, _name):
+                return {"name": REGION + "/services/other"}
+        with self.assertRaisesRegex(security.Incomplete, "unexpected_cloud_run_resource"):
+            security.settled({"name": self.SERVICE, "reconciling": True}, Other().get, iter(range(3)), lambda _seconds: None)
+
+
 class CommandBoundaryTests(unittest.TestCase):
     def test_main_publishes_explicit_disabled_scope_evidence_without_credentials(self):
         class Client:

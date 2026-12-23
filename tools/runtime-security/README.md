@@ -196,6 +196,13 @@ digest passes, and any other digest of that repository reports drift. Another
 first-party image started by hand still reports a missing reviewed pin; give it
 a reviewed record and a pin here before running it across a scheduled scan.
 
+A deploy leaves a Cloud Run service reconciling for a minute or two, and the
+public site is deployed after every publication. A service or serving revision
+that is reconciling when the scan reads it is read again every 10 seconds
+until Cloud Run has settled it. All such waits of one scan share 5 minutes. A
+rollout that has not finished by then reports `cloud_run_reconciling`, so a
+stuck deploy is still found. Jobs, executions and tasks are not waited for.
+
 A merged pin runs only after the deploy that follows the merge. Until then the
 workload still runs the image the pin named before, which was reviewed as
 well. For 30 minutes after the commit that changed a pin, the scan accepts that
