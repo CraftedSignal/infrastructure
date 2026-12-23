@@ -196,6 +196,15 @@ digest passes, and any other digest of that repository reports drift. Another
 first-party image started by hand still reports a missing reviewed pin; give it
 a reviewed record and a pin here before running it across a scheduled scan.
 
+A merged pin runs only after the deploy that follows the merge. Until then the
+workload still runs the image the pin named before, which was reviewed as
+well. For 30 minutes after the commit that changed a pin, the scan accepts that
+replaced image next to the new one; the time comes from the commit, and an
+unrelated edit of the pin's file does not restart it. After 30 minutes the
+replaced image reports drift, so a rollout that did not finish is still found.
+The scan reads this from the last 20 commits of its checkout. Without history,
+or when an earlier revision of the pin cannot be read, there is no grace.
+
 One first-party image has no Git pin by design. The public feed site is rebuilt
 and deployed by the protected site workflow of the feed repository on every
 publication, and Terraform leaves that image to the workflow, so each scan sees

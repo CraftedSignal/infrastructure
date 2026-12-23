@@ -60,6 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          # The scanner reads from history when a pin changed and what it replaced.
+          fetch-depth: 20
           persist-credentials: false
       - name: Require current main
         env:

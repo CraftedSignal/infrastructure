@@ -28,6 +28,10 @@ MAX_ITEMS = 5000
 MAX_IMAGES = 128
 TOTAL_SECONDS = 1800
 TRIVY_VERSION = "0.75.0"
+# A merged pin runs only after the deploy that follows the merge: main CI, the
+# deploy queue and the rollout took about 13 minutes on 2026-12-23.
+ROLLOUT_GRACE_SECONDS = 1800
+PIN_HISTORY = 20
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REFERENCE = re.compile(r"([a-zA-Z0-9._:/-]+)@(sha256:[0-9a-f]{64})\Z")
 RESOURCE = re.compile(r"projects/[a-z0-9-]+/locations/[a-z0-9-]+/(?:services|jobs)/[a-z0-9-]+(?:/(?:revisions|executions|tasks)/[a-z0-9-]+)*\Z")
@@ -276,8 +280,9 @@ def pin_issues(records, pins, policy):
         repository = item["image"].split("@", 1)[0]
         if repository in pins:
             seen.add(repository)
-            if item["image"] != pins[repository]["image"]:
-                issues.append({"code": "git_pin_drift", "resource": item["resource"], "expected": pins[repository]["image"], "actual": item["image"]})
+            pin = pins[repository]
+            if item["image"] not in (pin["image"], pin.get("rolling_out_from")):
+                issues.append({"code": "git_pin_drift", "resource": item["resource"], "expected": pin["image"], "actual": item["image"]})
         elif registry_project(repository) in policy["projects"]:
             service = policy["workflow_releases"].get(repository)
             if service is None or not item["resource"].startswith(service + "/revisions/"):
@@ -288,36 +293,70 @@ def pin_issues(records, pins, policy):
     return issues
 
 
-def load_pins(root, config):
+def pin_image(pin, contents):
+    """The one image a pin names, read from the text of its source."""
+    # One explicitly reviewed old repository may coexist in configuration
+    # during a rename, but only the single committed image is required.
+    aliases = pin.get("repository_aliases", [])
+    if (not isinstance(aliases, list) or len(aliases) > 1
+            or any(not isinstance(alias, str) or alias == pin["repository"] for alias in aliases)
+            or aliases and (pin.get("digest_marker") or pin.get("json_key"))):
+        raise Incomplete("invalid_git_pin_aliases")
+    repositories = [pin["repository"], *aliases]
+    if pin.get("json_key"):
+        image = image_ref(json.loads(contents)[pin["json_key"]])
+    else:
+        images = set()
+        for repository in repositories:
+            marker = pin.get("digest_marker", repository + "@sha256:")
+            matches = re.findall(re.escape(marker) + r"([0-9a-f]{64})(?![0-9a-f])", contents)
+            images.update(image_ref(repository + "@sha256:" + value) for value in matches)
+        if len(images) != 1:
+            raise Incomplete("missing_or_ambiguous_git_pin")
+        image = images.pop()
+    if image.split("@", 1)[0] not in repositories:
+        raise Incomplete("git_pin_repository_mismatch")
+    return image
+
+
+def replaced_image(root, pin, image, now, command):
+    """The image this pin replaced within the rollout grace, or None.
+
+    Until the deploy that follows a pin merge has finished, the workload still
+    runs the image the pin named before, which was reviewed as well. The grace
+    starts at the commit that changed the pin. History that cannot name the
+    replaced image gives no grace.
+    """
+    git = ["git", "-C", str(root)]
+    try:
+        log = command(git + ["log", "-n", str(PIN_HISTORY), "--format=%H %ct", "--", pin["source"]]).decode().split()
+        changed = None
+        for commit, committed in zip(log[::2], log[1::2]):
+            earlier = pin_image(pin, command(git + ["show", commit + ":" + pin["source"]]).decode())
+            if earlier != image:
+                return earlier if changed is not None and 0 <= now - changed < ROLLOUT_GRACE_SECONDS else None
+            changed = int(committed)
+    except (Incomplete, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def load_pins(root, config, now=None, command=None):
+    """Reviewed pins of the working tree; `now` is the scan time.
+
+    With a scan time, a pin that changed within the rollout grace also names
+    the image it replaced.
+    """
     pins = {}
     for pin in config["pins"]:
-        source = root / pin["source"]
-        # One explicitly reviewed old repository may coexist in configuration
-        # during a rename, but only the single committed image is required.
-        aliases = pin.get("repository_aliases", [])
-        if (not isinstance(aliases, list) or len(aliases) > 1
-                or any(not isinstance(alias, str) or alias == pin["repository"] for alias in aliases)
-                or aliases and (pin.get("digest_marker") or pin.get("json_key"))):
-            raise Incomplete("invalid_git_pin_aliases")
-        repositories = [pin["repository"], *aliases]
-        if pin.get("json_key"):
-            image = image_ref(json.loads(source.read_text())[pin["json_key"]])
-        else:
-            images = set()
-            contents = source.read_text()
-            for repository in repositories:
-                marker = pin.get("digest_marker", repository + "@sha256:")
-                matches = re.findall(re.escape(marker) + r"([0-9a-f]{64})(?![0-9a-f])", contents)
-                images.update(image_ref(repository + "@sha256:" + value) for value in matches)
-            if len(images) != 1:
-                raise Incomplete("missing_or_ambiguous_git_pin")
-            image = images.pop()
+        image = pin_image(pin, (root / pin["source"]).read_text())
         repository = image.split("@", 1)[0]
-        if repository not in repositories:
-            raise Incomplete("git_pin_repository_mismatch")
         if repository in pins:
             raise Incomplete("duplicate_git_pin_repository")
         pins[repository] = {"image": image, "required": pin.get("required", False)}
+        replaced = None if now is None else replaced_image(root, pin, image, now, command or run_command)
+        if replaced:
+            pins[repository]["rolling_out_from"] = replaced
     return pins
 
 
@@ -618,7 +657,7 @@ def main():
     previous_sigterm = signal.signal(signal.SIGTERM, terminate)
     try:
         config = json.loads((Path(__file__).parent / "config.json").read_text())
-        pins = load_pins(args.root, config)
+        pins = load_pins(args.root, config, time.time())
         policy = first_party_policy(config)
         token = run_command(["gcloud", "auth", "print-access-token", "--quiet"]).decode().strip()
         if not token or len(token) > 16384:
