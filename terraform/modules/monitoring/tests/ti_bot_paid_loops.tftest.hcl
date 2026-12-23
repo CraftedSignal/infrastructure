@@ -76,10 +76,37 @@ run "cost_warnings_require_sustained_volume_and_reuse_existing_channels" {
       google_monitoring_alert_policy.ti_bot_grounding_cost.combiner == "AND" &&
       length(google_monitoring_alert_policy.ti_bot_grounding_cost.conditions) == 2 &&
       alltrue([for c in google_monitoring_alert_policy.ti_bot_grounding_cost.conditions : c.condition_threshold[0].duration == "1800s"]) &&
-      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_threshold[0].denominator_filter != "" &&
-      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[1].condition_threshold[0].threshold_value >= 30
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_threshold[0].denominator_filter != ""
     )
-    error_message = "A single grounding rejection must not notify: repair share and a material call volume must both persist for thirty minutes."
+    error_message = "A single grounding rejection must not notify: repair share and a material call volume must both hold."
+  }
+
+  # A half-hour window measured one poll burst, and half of grounding calls is
+  # the normal share: the policy opened about once a day on ordinary work.
+  assert {
+    condition = (
+      alltrue([for c in google_monitoring_alert_policy.ti_bot_grounding_cost.conditions : c.condition_threshold[0].aggregations[0].alignment_period == "86400s"]) &&
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_threshold[0].denominator_aggregations[0].alignment_period == "86400s" &&
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_threshold[0].threshold_value == 0.65 &&
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[1].condition_threshold[0].threshold_value == 600
+    )
+    error_message = "The repair cost warning must measure a full day: a share one repair round per rejected brief cannot reach in normal work (two thirds is its ceiling), at a material daily volume."
+  }
+
+  assert {
+    condition = alltrue([
+      for text in ["grounding initial assessment", "finding_categories", "retaining ungrounded item for retry", "than 65% of all grounding calls and more than 600."] :
+      strcontains(google_monitoring_alert_policy.ti_bot_grounding_cost.documentation[0].content, text)
+    ])
+    error_message = "The warning must state its measured thresholds and say how to find the finding class that drives the repair work."
+  }
+
+  assert {
+    condition = [for c in google_monitoring_alert_policy.ti_bot_grounding_cost.conditions : c.display_name] == [
+      "Repair/recheck exceeds 65% of grounding calls over a day",
+      "More than 600 repair/recheck calls in a day",
+    ]
+    error_message = "Each condition must name the threshold it applies."
   }
 
   assert {
