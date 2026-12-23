@@ -126,9 +126,17 @@ before declaring the workflow operational.
 
 ## Daily findings and operator review
 
-Scans are scheduled at **04:17 and 16:17 UTC**. A failed scan or archive fails
-the Actions run and publishes a status-only event to Cloud Logging. Cloud
-Monitoring sends an alert through the configured emergency-activity channel.
+Scans are scheduled at **04:17 and 16:17 UTC**. Every run writes one status
+entry to Cloud Logging in the shared project: `status`, `reason`, `run_id` and
+`run_attempt`. `scan_status.py` builds it. `reason` lists the distinct fixed
+diagnostic codes of the run (the scanner's issue codes, plus
+`high_critical_vulnerabilities`, `private_archive_failed`, `scan_not_run`,
+`scan_failed_without_summary` and `scan_failed_unclassified`). It never holds an
+image, a resource, a finding or a count; anything that is not a fixed code is
+sent as `unrecognized_issue`. A failed scan or archive fails the Actions run, and
+Cloud Monitoring sends one alert per failed run that shows the reason, the
+Actions run and the private report object. The public Actions log still shows
+only pass or fail.
 A separate missing-status alert detects a scanner that stops reporting for 23
 hours, including failures before cloud authentication; it is enabled only after
 a real scanner status point and notification delivery are verified. If status
@@ -177,3 +185,10 @@ The required bot pin follows the sole authoritative manifest,
 an allowed pin alias. Running the old image therefore reports a missing reviewed
 pin until the cutover rollout completes; missing-image and digest-drift checks
 remain enforced. Persisted namespace and workload names remain `ti-bot`.
+
+The operator recovery utility is pinned through its reviewed record,
+`tools/threat-bot-recovery/utility-record.json`. It runs only during operator
+maintenance, so the pin is not required: its absence passes, the reviewed
+digest passes, and any other digest of that repository reports drift. Another
+first-party image started by hand still reports a missing reviewed pin; give it
+a reviewed record and a pin here before running it across a scheduled scan.

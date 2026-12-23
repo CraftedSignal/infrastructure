@@ -136,10 +136,15 @@ jobs:
           set -euo pipefail
           bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
           umask 077
-          status=failure
-          if [ "$SCAN_OUTCOME" = success ] && [ "$ARCHIVE_OUTCOME" = success ]; then status=success; fi
+          # The entry names fixed reason codes and this run; findings stay in the private report.
+          if ! entry="$(python3 "$GITHUB_WORKSPACE/tools/runtime-security/scan_status.py" \
+            --directory "$RUNNER_TEMP/runtime-security-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --scan-outcome "$SCAN_OUTCOME" --archive-outcome "$ARCHIVE_OUTCOME" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" 2>/dev/null)"; then
+            entry='{"status":"failure","reason":"status_entry_failed"}'
+          fi
           log="$RUNNER_TEMP/runtime-security-status-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
-          if ! gcloud logging write runtime-security-status "{\"status\":\"$status\"}" \
+          if ! gcloud logging write runtime-security-status "$entry" \
             --project=craftedsignal-shared --payload-type=json > "$log" 2>&1; then
             echo 'Runtime security status delivery failed.'
             exit 1

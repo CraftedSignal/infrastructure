@@ -35,6 +35,10 @@
     {
       "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/error-reporting/function",
       "source": "terraform/environments/prod/variables.tf"
+    },
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility",
+      "source": "tools/threat-bot-recovery/utility-record.json"
     }
   ]
 }
