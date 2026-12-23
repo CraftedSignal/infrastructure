@@ -116,7 +116,8 @@ resource "google_monitoring_alert_policy" "runtime_security_failure_reason" {
       - `first_party_git_pin_missing`: an image from our registry runs without a reviewed pin. Add its pin to `tools/runtime-security/config.json`, or stop the workload.
       - `required_artifact_missing`: a required workload was not found running.
       - `command_failed`, `command_timeout`, `stale_or_invalid_vulnerability_database`: the scanner could not read or scan an image. Check its registry access for that repository, then rerun the workflow.
-      - `missing_container_runtime_state`, `cloud_run_reconciling`: the scan raced a rollout. Rerun the workflow.
+      - `missing_container_runtime_state`: the scan raced a rollout. Rerun the workflow.
+      - `cloud_run_reconciling`: a Cloud Run rollout was still unfinished after the scan had waited for it, or a Cloud Run job changed while the scan read it. Check that the newest revision of the service is ready, then rerun the workflow.
       - `private_archive_failed`: the report was not stored. Check the scanner's access to the report bucket.
       - `scan_not_run`, `scan_failed_without_summary`, `scan_failed_unclassified`, `status_entry_failed`: the run broke before it could name a cause. Read the Actions run.
 
