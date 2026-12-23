@@ -24,7 +24,6 @@ run "runtime_security_monitoring_uses_scoped_telemetry_and_delivery" {
       !google_monitoring_alert_policy.runtime_security_absent[0].enabled &&
       google_monitoring_alert_policy.runtime_security_failure_reason[0].severity == "ERROR" &&
       google_monitoring_alert_policy.runtime_security_absent[0].severity == "WARNING" &&
-      google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_absent[0].duration == "82800s" &&
       length(google_monitoring_alert_policy.runtime_security_failure_reason[0].notification_channels) == 1 &&
       length(google_monitoring_alert_policy.runtime_security_absent[0].notification_channels) == 1
     )
@@ -73,6 +72,54 @@ run "missing_run_alert_requires_explicit_activation" {
   assert {
     condition     = google_monitoring_alert_policy.runtime_security_absent[0].enabled
     error_message = "Enable the missing-run alert after the first verified status sample."
+  }
+}
+
+# Scheduled scans start hours late and a slot is skipped now and then: two
+# scans that both ran have been more than 27 hours apart. One skipped slot plus
+# the longest delay seen is 35 hours. Monitoring looks back at most 25 hours
+# over a log-based metric in a PromQL alert, holds a condition for at most 24,
+# and a metric-absence condition cannot wait longer than 23.5 hours.
+run "missing_run_alert_outlasts_late_and_skipped_schedule_slots" {
+  command = plan
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.runtime_security_absent[0].conditions) == 1 &&
+      length(google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_absent) == 0 &&
+      length(google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_prometheus_query_language) == 1
+    )
+    error_message = "A metric-absence condition fires on scans that merely started late; the missing-run alert needs one PromQL condition."
+  }
+  assert {
+    condition = (
+      local.runtime_security_absent_lookback_hours <= 25 &&
+      local.runtime_security_absent_hold_hours <= 24 &&
+      local.runtime_security_absent_hours >= 36 &&
+      local.runtime_security_absent_hours <= 48
+    )
+    error_message = "The wait must outlast one skipped slot plus the longest start delay, stay under two days, and respect the lookback and hold limits."
+  }
+  assert {
+    condition = try(
+      startswith(
+        google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_prometheus_query_language[0].query,
+        "absent_over_time(logging_googleapis_com:user_${google_logging_metric.runtime_security_status.name}{monitored_resource=\"global\"}["
+      ) &&
+      endswith(
+        google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_prometheus_query_language[0].query,
+        "[${local.runtime_security_absent_lookback_hours}h])"
+      ) &&
+      google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].condition_prometheus_query_language[0].duration == "${local.runtime_security_absent_hold_hours * 3600}s",
+      false
+    )
+    error_message = "The condition must be the absence of the scanner status metric over the lookback, held for the hold."
+  }
+  assert {
+    condition = (
+      strcontains(google_monitoring_alert_policy.runtime_security_absent[0].conditions[0].display_name, "${local.runtime_security_absent_hours} hours") &&
+      strcontains(google_monitoring_alert_policy.runtime_security_absent[0].documentation[0].content, "${local.runtime_security_absent_hours} hours")
+    )
+    error_message = "The notification must name the wait that the condition really uses."
   }
 }
 
