@@ -2215,9 +2215,22 @@ locals {
   # Threat Bot messages that have a dedicated policy below, with its own runbook.
   ti_bot_publisher_failure_msgs = "(auto-publish failed|auto-publish updated brief failed|auto-publish assembled merged brief failed|roundup auto-publish failed|campaign auto-publish failed|bundle flush failed|daily digest publish failed|weekly digest publish failed|catch-up daily digest failed|catch-up weekly digest failed|public markdown emission failed|stix bundle publish failed|failed re-publish correlated brief)"
   ti_bot_feed_stale_msgs        = "^(public feed stale|public feed freshness check failed)$"
+  # One hold logs both messages in the same second.
+  ti_bot_batch_review_msgs   = "^(terminal batch output requires manual review|batch requests require review; inference blocked)$"
+  ti_bot_unbriefed_cve_class = "unbriefed_cve"
   # Slack omits notifications above 3,000 characters. Preserve the useful
   # prefix without copying arbitrary upstream HTML/model output into alerts.
   ti_bot_error_label_extractor = "REGEXP_EXTRACT(jsonPayload.error, \"(?s)^(.{0,1000})\")"
+  # A Threat Bot error log entry. The general policy and the operator notices
+  # split these entries between them, so they select from the same set.
+  ti_bot_error_log = trimspace(<<-EOT
+    resource.type="k8s_container"
+    AND resource.labels.namespace_name="ti-bot"
+    AND resource.labels.container_name="ti-bot"
+    AND (severity>=ERROR OR jsonPayload.level="ERROR")
+  EOT
+  )
+  ti_bot_cli = "kubectl -n ti-bot exec deploy/ti-bot -- /app/threat-bot -config=/app/config/config.yaml"
 }
 
 # Alert: Threat Bot errors (log-based)
@@ -2232,13 +2245,12 @@ resource "google_monitoring_alert_policy" "ti_bot_errors" {
     display_name = "ti-bot error log"
     condition_matched_log {
       filter = <<-EOT
-        resource.type="k8s_container"
-        AND resource.labels.namespace_name="ti-bot"
-        AND resource.labels.container_name="ti-bot"
-        AND (severity>=ERROR OR jsonPayload.level="ERROR")
+        ${local.ti_bot_error_log}
         AND NOT (${local.ti_bot_content_decisions_filter})
         AND NOT jsonPayload.msg=~"${local.ti_bot_publisher_failure_msgs}"
         AND NOT jsonPayload.msg=~"${local.ti_bot_feed_stale_msgs}"
+        AND NOT jsonPayload.msg=~"${local.ti_bot_batch_review_msgs}"
+        AND NOT jsonPayload.error_class="${local.ti_bot_unbriefed_cve_class}"
         AND NOT (
           jsonPayload.msg="scraper error"
           AND (
@@ -2299,6 +2311,122 @@ resource "google_monitoring_alert_policy" "ti_bot_errors" {
          `kubectl rollout restart deployment/ti-bot -n ti-bot`
          `kubectl rollout status deployment/ti-bot -n ti-bot --timeout=12m`
       6. For LLM errors, check Vertex AI status and the configured model in GCP Console.
+    EOT
+    mime_type = "text/markdown"
+  }
+}
+
+# Alert: Threat Bot batch answers wait for an operator
+# The bot paid for a batch job and could not match its output to the requests
+# it sent. It never pays for a request twice on its own, so the requests wait
+# for an operator. The general runbook (credentials, model configuration) does
+# not apply, and one hold logs two errors that used to send two notifications.
+resource "google_monitoring_alert_policy" "ti_bot_batch_review" {
+  display_name = "TI-bot batch answers wait for an operator (${var.environment})"
+  project      = var.project_id
+  combiner     = "OR"
+
+  conditions {
+    display_name = "ti-bot put batch requests on hold"
+    condition_matched_log {
+      filter = <<-EOT
+        ${local.ti_bot_error_log}
+        AND jsonPayload.msg=~"${local.ti_bot_batch_review_msgs}"
+      EOT
+
+      # The two errors of one hold share the reason and nothing else, so only
+      # the reason may be extracted for them to share an incident.
+      label_extractors = {
+        "reason" = "EXTRACT(jsonPayload.reason)"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    notification_rate_limit {
+      period = "900s"
+    }
+    auto_close = "3600s"
+  }
+
+  documentation {
+    content   = <<-EOT
+      ## Threat Bot batch answers wait for an operator
+
+      **Environment:** ${var.environment}
+      **Reason:** $${log.extracted_label.reason}
+
+      The bot paid for a batch job and could not match its output to the requests it sent. It does not pay for a request twice on its own, so these requests and the items behind them wait until an operator decides. Nothing is lost while they wait.
+
+      1. List the held requests: `${local.ti_bot_cli} efficiency --since 24h`. They have the state `review_required`, a request key and a reference that ends in the job name.
+      2. Read `job_age_seconds` in the matched entry "terminal batch output requires manual review".
+         - Older than the batch bucket keeps output: the output was deleted before its answers were stored. Restore the job's `predictions.jsonl` from the bucket's soft delete.
+         - Minutes or hours old: the output is there and one answer does not match its request. Keep the job's input and output and compare the request text.
+      3. Take a database backup. Then return the requests to their job with `efficiency --keys ... --expected-ref ... --reconcile-job ...`, or give them up with `--abandon`.
+
+      Each step in full: [reviewed corrections](https://github.com/CraftedSignal/threat-bot/blob/main/docs/commands.md#reviewed-corrections) and [output that is gone for good](https://github.com/CraftedSignal/threat-bot/blob/main/docs/batch-output-recovery.md).
+    EOT
+    mime_type = "text/markdown"
+  }
+}
+
+# Alert: a widely reported CVE has no published brief
+# The bot logs this when several sources name a CVE and its item or draft is
+# stuck. The reader has to decide about a draft, which the general runbook
+# does not mention; the notice names the draft and the commands.
+resource "google_monitoring_alert_policy" "ti_bot_unbriefed_cve" {
+  display_name = "Widely reported CVE has no published brief (${var.environment})"
+  project      = var.project_id
+  combiner     = "OR"
+
+  conditions {
+    display_name = "ti-bot reported an unbriefed CVE"
+    condition_matched_log {
+      filter = <<-EOT
+        ${local.ti_bot_error_log}
+        AND jsonPayload.error_class="${local.ti_bot_unbriefed_cve_class}"
+      EOT
+
+      # Text fields only. The bot limits how often it repeats a CVE, so these
+      # do not multiply incidents.
+      label_extractors = {
+        "cve"         = "EXTRACT(jsonPayload.cve)"
+        "sources"     = "EXTRACT(jsonPayload.source)"
+        "item_states" = "EXTRACT(jsonPayload.item_states)"
+        "held_drafts" = "EXTRACT(jsonPayload.held_drafts)"
+      }
+    }
+  }
+
+  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    notification_rate_limit {
+      period = "900s"
+    }
+    auto_close = "3600s"
+  }
+
+  documentation {
+    content   = <<-EOT
+      ## $${log.extracted_label.cve} is widely reported and has no published brief
+
+      **Environment:** ${var.environment}
+      **Reported by:** $${log.extracted_label.sources}
+      **Its items:** $${log.extracted_label.item_states}
+      **Held drafts:** $${log.extracted_label.held_drafts}
+
+      Several sources name this CVE as their subject, no approved brief lists it, and its item or draft has been stuck for hours. The bot repeats this notice until a brief is published or the draft is rejected.
+
+      1. If a draft is held, read why: `${local.ti_bot_cli} drafts show DRAFT_ID`. The line "Validation Notes" names the finding that holds it.
+      2. Decide about the draft. `drafts approve --publish DRAFT_ID` publishes it if it passes the normal publication gates. `drafts reject DRAFT_ID --reason ...` ends it, and a rejected draft no longer counts.
+      3. Without a held draft, the item states say where it waits: `queued` and `checkpointed` are still in the pipeline, `quarantined` was set aside by a check. `sources unbriefed-cves` lists every CVE in this state and `sources replay SOURCE_ITEM_ID` processes an item again.
+
+      Every command and its limits: [commands](https://github.com/CraftedSignal/threat-bot/blob/main/docs/commands.md).
     EOT
     mime_type = "text/markdown"
   }
