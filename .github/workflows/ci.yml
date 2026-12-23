@@ -112,9 +112,6 @@ jobs:
       - name: Test shared security defaults without cloud access
         if: ${{ matrix.environment == 'shared' }}
         working-directory: terraform/environments/shared
-        env:
-          # A mock provider cannot import the adopted change alert policies.
-          TF_VAR_adopt_legacy_change_alerts: 'false'
         run: terraform test -no-color
       - name: Evaluate shared WIF claim boundaries without cloud access
         if: ${{ matrix.environment == 'shared' }}
