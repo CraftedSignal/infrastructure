@@ -32,6 +32,11 @@ TRIVY_VERSION = "0.75.0"
 # deploy queue and the rollout took about 13 minutes on 2026-12-23.
 ROLLOUT_GRACE_SECONDS = 1800
 PIN_HISTORY = 20
+# A deploy leaves a Cloud Run service reconciling for a minute or two. The
+# public site is deployed after every publication: 3 of 19 scans up to
+# 2026-12-23 met it mid-rollout and failed on that alone.
+SETTLE_POLL_SECONDS = 10
+SETTLE_WAIT_SECONDS = 300
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REFERENCE = re.compile(r"([a-zA-Z0-9._:/-]+)@(sha256:[0-9a-f]{64})\Z")
 RESOURCE = re.compile(r"projects/[a-z0-9-]+/locations/[a-z0-9-]+/(?:services|jobs)/[a-z0-9-]+(?:/(?:revisions|executions|tasks)/[a-z0-9-]+)*\Z")
@@ -140,6 +145,22 @@ def checked_resource(name):
     if not RESOURCE.fullmatch(name):
         raise Incomplete("invalid_cloud_resource_name")
     return name
+
+
+def settled(resource, get, waits, pause):
+    """A resource Cloud Run is still rolling out, read again until it settles.
+
+    `waits` is what is left of the scan's allowance, shared by every resource
+    of the scan. A resource that is still reconciling when it runs out is
+    returned as it is, and the inventory reports it.
+    """
+    while resource.get("reconciling") and next(waits, None) is not None:
+        pause(SETTLE_POLL_SECONDS)
+        name = checked_resource(resource["name"])
+        resource = get(name)
+        if resource.get("name") != name:
+            raise Incomplete("unexpected_cloud_run_resource")
+    return resource
 
 
 def service_records(service, get_revision):
@@ -488,8 +509,13 @@ class ReadOnlyClient:
         raise Incomplete("inventory_page_limit")
 
 
-def collect(client, config):
+def collect(client, config, pause=time.sleep):
     records, issues, scopes = [], [], []
+    waits = iter(range(SETTLE_WAIT_SECONDS // SETTLE_POLL_SECONDS))
+
+    def settle(resource):
+        return settled(resource, client.get, waits, pause)
+
     try:
         pods, platforms = client.kube_list("pods"), node_platforms(client.kube_list("nodes"))
         for pod in pods:
@@ -531,7 +557,7 @@ def collect(client, config):
                     if not resource["name"].startswith(parent + "/" + kind + "/"):
                         raise Incomplete("unexpected_cloud_run_scope")
                     if kind == "services":
-                        records.extend(service_records(resource, client.get))
+                        records.extend(service_records(settle(resource), lambda name: settle(client.get(name))))
                     else:
                         records.extend(job_records(resource,
                             lambda name: client.list(name + "/executions", "executions"),
