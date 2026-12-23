@@ -13,23 +13,24 @@ variables {
   breakglass_alert_email      = "security-alerts@example.net"
 }
 
-# A second policy next to a legacy one would notify twice, and a legacy policy
-# left alone keeps hiding changes behind its open incident.
-run "change_alerts_adopt_every_legacy_policy_and_add_none" {
+# Removing a key from the module call would make Terraform delete a live
+# policy, and a tenth key would start alerts the project never had.
+run "change_alerts_are_the_nine_adopted_policies" {
   command = plan
 
   assert {
-    condition     = toset(keys(module.change_alerts.policies)) == toset(keys(local.legacy_change_alert_policy_ids))
-    error_message = "Each change alert of the shared project must be one adopted legacy policy."
-  }
-
-  assert {
-    condition = (
-      length(local.legacy_change_alert_policy_ids) == 9 &&
-      length(distinct(values(local.legacy_change_alert_policy_ids))) == 9 &&
-      alltrue([for id in values(local.legacy_change_alert_policy_ids) : can(regex("^[0-9]+$", id))])
-    )
-    error_message = "Nine distinct legacy policies exist; an identifier used twice would adopt one policy for two alerts."
+    condition = toset(keys(module.change_alerts.policies)) == toset([
+      "audit_config_changes",
+      "bucket_permission_changes",
+      "compute_config_changes",
+      "custom_role_changes",
+      "firewall_changes",
+      "project_ownership_changes",
+      "sql_config_changes",
+      "vpc_network_changes",
+      "vpc_route_changes",
+    ])
+    error_message = "The shared project has exactly the nine adopted change alerts."
   }
 
   assert {
@@ -40,7 +41,7 @@ run "change_alerts_adopt_every_legacy_policy_and_add_none" {
       length(policy.notification_channels) == 1 &&
       length(policy.conditions[0].condition_matched_log) == 1
     ])
-    error_message = "The adopted policies must become per-change log matches of this project on the established channel."
+    error_message = "Each change alert must be a per-change log match of this project on the established channel."
   }
 }
 
