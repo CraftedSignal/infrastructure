@@ -31,6 +31,12 @@ TRIVY_VERSION = "0.75.0"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REFERENCE = re.compile(r"([a-zA-Z0-9._:/-]+)@(sha256:[0-9a-f]{64})\Z")
 RESOURCE = re.compile(r"projects/[a-z0-9-]+/locations/[a-z0-9-]+/(?:services|jobs)/[a-z0-9-]+(?:/(?:revisions|executions|tasks)/[a-z0-9-]+)*\Z")
+SERVICE = re.compile(r"projects/[a-z0-9-]+/locations/[a-z0-9-]+/services/[a-z0-9-]+\Z")
+PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\Z")
+REPOSITORY = re.compile(r"[a-z0-9._/-]+\Z")
+# Registries Google Cloud hosts inside a project: Artifact Registry in any
+# location and the legacy Container Registry hosts.
+PROJECT_REGISTRY = re.compile(r"(?:[a-z0-9-]+-docker\.pkg\.dev|(?:[a-z0-9-]+\.)?gcr\.io)/([^/]+)/")
 
 
 class Incomplete(Exception):
@@ -231,7 +237,40 @@ def select_scan_images(images, config):
     return targets, excluded
 
 
-def pin_issues(records, pins):
+def registry_project(repository):
+    match = PROJECT_REGISTRY.match(repository)
+    return match[1] if match else None
+
+
+def first_party_policy(config):
+    """Which images are ours, and which of them a workflow releases without a Git pin.
+
+    Every registry of a scanned project is first-party. A workflow release names
+    the one Cloud Run service whose image a protected workflow of another
+    repository deploys. Each release is a new digest, so Git holds no pin for
+    it; the same image anywhere else still needs one.
+    """
+    invalid = Incomplete("invalid_first_party_policy")
+    scopes, releases = config.get("cloud_run"), config.get("workflow_releases", [])
+    if not isinstance(scopes, list) or not isinstance(releases, list) or not all(isinstance(item, dict) for item in scopes + releases):
+        raise invalid
+    projects = {scope.get("project") for scope in scopes}
+    if not projects or not all(isinstance(project, str) and PROJECT.fullmatch(project) for project in projects):
+        raise invalid
+    pinned = {name for pin in config.get("pins", []) for name in (pin["repository"], *pin.get("repository_aliases", []))}
+    services = {}
+    for release in releases:
+        if set(release) != {"repository", "service", "workflow"} or not all(isinstance(value, str) and value for value in release.values()):
+            raise invalid
+        repository, service = release["repository"], release["service"]
+        if (not REPOSITORY.fullmatch(repository) or registry_project(repository) not in projects
+                or not SERVICE.fullmatch(service) or repository in services or repository in pinned):
+            raise invalid
+        services[repository] = service
+    return {"projects": frozenset(projects), "workflow_releases": services}
+
+
+def pin_issues(records, pins, policy):
     issues, seen = [], set()
     for item in records:
         repository = item["image"].split("@", 1)[0]
@@ -239,8 +278,10 @@ def pin_issues(records, pins):
             seen.add(repository)
             if item["image"] != pins[repository]["image"]:
                 issues.append({"code": "git_pin_drift", "resource": item["resource"], "expected": pins[repository]["image"], "actual": item["image"]})
-        elif repository.startswith("europe-west1-docker.pkg.dev/craftedsignal-shared/"):
-            issues.append({"code": "first_party_git_pin_missing", "resource": item["resource"], "actual": item["image"]})
+        elif registry_project(repository) in policy["projects"]:
+            service = policy["workflow_releases"].get(repository)
+            if service is None or not item["resource"].startswith(service + "/revisions/"):
+                issues.append({"code": "first_party_git_pin_missing", "resource": item["resource"], "actual": item["image"]})
     for repository, pin in pins.items():
         if pin.get("required") and repository not in seen:
             issues.append({"code": "required_artifact_missing", "expected": pin["image"]})
@@ -578,11 +619,12 @@ def main():
     try:
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         pins = load_pins(args.root, config)
+        policy = first_party_policy(config)
         token = run_command(["gcloud", "auth", "print-access-token", "--quiet"]).decode().strip()
         if not token or len(token) > 16384:
             raise Incomplete("missing_scanner_access_token")
         records, issues, scopes = collect(ReadOnlyClient(token), config)
-        issues.extend(pin_issues(records, pins))
+        issues.extend(pin_issues(records, pins, policy))
         images = deduplicate(records)
         targets, excluded = select_scan_images(images, config)
         scoped = config.get("exclude_google_managed_gke", False)

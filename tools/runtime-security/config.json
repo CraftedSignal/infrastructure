@@ -40,5 +40,12 @@
       "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility",
       "source": "tools/threat-bot-recovery/utility-record.json"
     }
+  ],
+  "workflow_releases": [
+    {
+      "repository": "europe-west1-docker.pkg.dev/craftedsignal-prod/feed-site/feed-site",
+      "service": "projects/craftedsignal-prod/locations/europe-west1/services/feed-site-prod",
+      "workflow": "CraftedSignal/threat-feed/.github/workflows/site.yml"
+    }
   ]
 }
