@@ -82,7 +82,7 @@ jobs:
           printf 'CLOUDSDK_CONFIG=%s\n' "$scanner_gcloud_config" >> "$GITHUB_ENV"
       - name: Authenticate scanner
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
         with:
           workload_identity_provider: ${{ github.event.repository.private == true && vars.RUNTIME_SECURITY_WIF_PROVIDER || vars.RUNTIME_SECURITY_PUBLIC_WIF_PROVIDER }}
           audience: ${{ github.event.repository.private == true && vars.RUNTIME_SECURITY_WIF_PROVIDER || vars.RUNTIME_SECURITY_PUBLIC_WIF_PROVIDER }}
