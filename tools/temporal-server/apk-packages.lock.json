@@ -1,24 +1,24 @@
 {
   "alpine_version": "3.24",
-  "index_sha256": "5417b3dac26b2e97d213626810f93ce4a037bd5f0fa0dd859e6eb45c012b3801",
+  "index_sha256": "61fa83355c57abdbd72cd52436e746e881ab2a357a1d4f511fdceccc61a40161",
   "packages": [
     {
       "architecture": "x86_64",
-      "filename": "busybox-1.37.0-r32.apk",
+      "filename": "busybox-1.37.0-r35.apk",
       "name": "busybox",
-      "sha256": "5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b",
-      "size": 504768,
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r32.apk",
-      "version": "1.37.0-r32"
+      "sha256": "a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2",
+      "size": 505165,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r35.apk",
+      "version": "1.37.0-r35"
     },
     {
       "architecture": "noarch",
-      "filename": "busybox-binsh-1.37.0-r32.apk",
+      "filename": "busybox-binsh-1.37.0-r35.apk",
       "name": "busybox-binsh",
-      "sha256": "d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b",
-      "size": 1565,
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r32.apk",
-      "version": "1.37.0-r32"
+      "sha256": "be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e",
+      "size": 1567,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk",
+      "version": "1.37.0-r35"
     },
     {
       "architecture": "x86_64",
@@ -40,12 +40,12 @@
     },
     {
       "architecture": "x86_64",
-      "filename": "ssl_client-1.37.0-r32.apk",
+      "filename": "ssl_client-1.37.0-r35.apk",
       "name": "ssl_client",
-      "sha256": "4e3079af6bfb7ff406283fca446100744543defdbae4baa61b1787028e4d7739",
-      "size": 4683,
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r32.apk",
-      "version": "1.37.0-r32"
+      "sha256": "80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf",
+      "size": 4685,
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk",
+      "version": "1.37.0-r35"
     },
     {
       "architecture": "x86_64",

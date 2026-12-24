@@ -131,12 +131,12 @@ output "alert_policy_temporal_task_backlog_id" {
 # Security alerts
 output "alert_policy_iam_changes_id" {
   description = "ID of the IAM changes alert policy"
-  value       = google_monitoring_alert_policy.iam_changes.name
+  value       = module.change_alerts.policies["iam_changes"].name
 }
 
 output "alert_policy_firewall_changes_id" {
   description = "ID of the firewall changes alert policy"
-  value       = google_monitoring_alert_policy.firewall_changes.name
+  value       = module.change_alerts.policies["firewall_changes"].name
 }
 
 output "alert_policy_auth_failure_spike_id" {

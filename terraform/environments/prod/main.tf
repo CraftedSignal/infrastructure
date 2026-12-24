@@ -79,11 +79,12 @@ locals {
   confidential_compute_class_name = "craftedsignal-confidential-sev"
   # Shared reliable pool; app, worker, TI-bot, Temporal and proxy may consolidate.
   confidential_ondemand_compute_class_name = "craftedsignal-confidential-sev-ondemand"
-  secret_rotation_next_time                = timeadd(time_static.secret_rotation.rfc3339, "1440h")
   production_gke_cluster_name              = "craftedsignal-prod"
   critical_resource_deletion_protection    = true
 }
 
+# Retained metadata anchor; there is no automated credential rotator, so no
+# production module opts in to scheduled rotation events.
 resource "time_static" "secret_rotation" {}
 
 module "ephemeral_inputs" {
@@ -141,6 +142,7 @@ module "security" {
   # The separate organization billing-domain exception does not grant that
   # domain access to production IAM. Preserve production's narrower boundary.
   allowed_policy_member_domains         = var.allowed_policy_member_domains
+  budget_publisher_drs                  = var.budget_publisher_drs
   allowed_resource_locations            = var.allowed_resource_locations
   enable_workload_identity_bindings     = var.enable_workload_identity_bindings
   binary_authorization_enforcement_mode = var.binary_authorization_enforcement_mode
@@ -442,9 +444,6 @@ module "feed_notifier" {
   public_invocation = var.feed_notifier_public_invocation
   domain            = var.feed_notifier_domain
   service_url       = var.feed_notifier_service_url
-
-  secret_rotation_topic     = "projects/${var.project_id}/topics/secret-rotation-prod"
-  secret_rotation_next_time = local.secret_rotation_next_time
 
   # Send via the Gmail API (keyless DWD) as the noreply@ alias; the DWD
   # subject is the real Workspace user. Runtime SA client ID must be authorized

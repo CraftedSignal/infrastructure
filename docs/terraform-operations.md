@@ -1,28 +1,34 @@
 # Terraform operations
 
-Review and approve each live Terraform plan in a private operator session before
-dispatching an apply in GitHub Actions:
+A successful main `CI` run automatically dispatches a full production apply
+after each merge. That dispatch carries the exact tested `expected_revision`;
+the deployment rejects a malformed or mismatched revision before obtaining
+cloud credentials. The normal workflow also requires current main before
+making changes.
+
+For an explicit plan or recovery dispatch:
 
 1. Open **Actions → Deploy Infrastructure → Run workflow**.
 2. Select branch `main`.
 3. Choose the environment (`shared` or `prod`) and action (`plan` or `apply`).
-4. For an apply, follow the [private plan approval procedure](deployment.md#infrastructure-changes).
+4. Optionally enter the exact lowercase 40-character main `expected_revision`.
 5. Select **Run workflow** and follow the run in Actions.
 
 A `plan` checks the complete Terraform root for the selected environment and is
 read-only. An `apply` creates a fresh full plan and applies that exact saved plan
-in the same protected run; it reconciles drift for all Terraform-managed
-resources in that root, not just selected targets. A production dispatch runs
-the full shared plan/apply before the full production plan/apply, and production
-stops if shared fails. Each apply requires its own matching private plan
-approval; Actions does not show a diff or pause for another approval. Plan
-files, state, and provider diagnostics remain private to the runner and are
-removed after the job; never publish them in logs, PRs, summaries, or artifacts.
-Before apply, both roots inspect the saved plan privately and reject managed
-resource deletions, replacements, forgetting resources, malformed plans, and
-unknown action sequences. The check reports status only. Any mismatch with the
-privately reviewed plan prevents apply, including unrelated drift.
-Normal plans, applies, and scheduled drift checks remain blocked until both
+in the same run; it reconciles drift for all Terraform-managed resources in
+that root. A production dispatch runs the full shared plan/apply before the
+full production plan/apply, and production stops if shared fails. Passing plan
+and image verification gates permit the apply automatically.
+
+Plan files, state and provider diagnostics remain private to the runner and
+are removed after the job; never publish them in logs, PRs, summaries or
+artifacts. Before apply, both roots inspect the saved plan privately and reject
+managed resource deletions, replacements, forgetting resources, malformed
+plans and unknown action sequences. The check reports status only. The
+notifier image transition also verifies the exact artifact and fresh scans,
+then rechecks its plan scope and attestation before applying the saved plan.
+Normal plans, applies and scheduled drift checks remain blocked until both
 dedicated state backends have been migrated and their audit alerts verified.
 
 Terraform is not transactional: a provider failure can occur after some
@@ -53,8 +59,8 @@ Dependabot updates continue through pull requests and the regular `CI`
 workflow. Terraform formatting, initialization without a backend, validation,
 and security-default tests run without production state or cloud credentials.
 Dependabot does not plan or apply live infrastructure. Review and merge a
-passing dependency PR, then use the GitHub Actions dispatch above for any
-intentional live apply.
+passing dependency PR. Main CI then starts the automatic production deployment
+path.
 
 ## Image digests and JSON records
 
@@ -80,3 +86,12 @@ These records are not Terraform-generated caches or a collection of hashes to
 rotate. Removing them would weaken or break their respective validation and
 deployment paths.
 Local production plans also require an explicit private `authorized_networks` input. An explicit empty list removes all public control-plane IP clients; an omitted value is rejected. Use the reviewed current networks unless that access change is intended.
+
+## Optional feed reader identity
+
+Shared plan/apply and shared drift read the nonsecret
+`FEED_READER_RUNTIME_IDENTITY_READY` repository variable. Keep its default
+`false` until the production reader service account exists and is verified;
+then enable only the existing get-only perimeter path. See the [reader
+identity sequence](deployment.md#optional-feed-reader-identity) for the separate
+deployment and public route activation requirements.

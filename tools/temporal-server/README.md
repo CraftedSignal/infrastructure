@@ -42,6 +42,13 @@ database schema, runtime corrections and operating-system layer.
 The two OTLP trace exporter modules use their minimum fixed 1.45.0 release for
 CVE-2026-81870, with the three required OTLP/protobuf API module updates.
 
+Release `craftedsignal.5` updates only the locked BusyBox, busybox-binsh and
+ssl_client packages to Alpine 1.37.0-r35 for CVE-2026-38754 and
+CVE-2026-124747. It retains the `.4` source corrections, Go toolchain and
+dependency graph. The chart remains on the previously reviewed `.4` digest
+until the `.5` archive is published, scanned and attested through the established
+release path; local build output is verification evidence, not a production pin.
+
 Release `craftedsignal.2` also uses Go 1.26.11 and pins `golang.org/x/net` 0.62.0.
 Its required `x/crypto`, `x/sync`, `x/sys`, `x/term` and `x/text` upgrades are
 recorded with both module and go.mod checksums in
@@ -50,7 +57,7 @@ before the local SDK replacement; preparation verifies the selected versions
 and checksums.
 
 `apk-packages.lock.json` pins packages from the official Alpine v3.24/main x86_64
-repository by exact version, URL, size and SHA256: busybox, busybox-binsh and ssl_client 1.37.0-r32;
+repository by exact version, URL, size and SHA256: busybox, busybox-binsh and ssl_client 1.37.0-r35;
 libcrypto3 and libssl3 3.5.10-r0; and zlib 1.4-r0. The installed package database
 and package scripts remain present. Existing packages outside the lock must
 retain their versions. These updates address the release scan findings without
@@ -128,7 +135,7 @@ python3 tools/temporal-server/verify-lifecycle.py /tmp/temporal-server-patched.t
 
 The build is static Linux amd64, matching the production node architecture. It
 uses upstream GoReleaser's `-s -w` stripping, adds `-trimpath`, and identifies the
-binary as `1.32.2+craftedsignal.4` through a source const patch. The upstream
+binary as `1.32.2+craftedsignal.5` through a source const patch. The upstream
 version is a constant, so a linker `-X` flag cannot change it. `assemble.py` uses pinned Go OCI tooling and
 resolves the amd64 manifest from the pinned official image index. It writes an
 image archive and a JSON file containing image, archive, binary, OS layer and

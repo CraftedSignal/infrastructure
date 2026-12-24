@@ -10,6 +10,12 @@ deployed configuration are verified.
 
 ## Runtime credentials
 
+No automatic credential rotator is deployed. Production does not opt these
+secrets, including optional download App keys, into periodic manual reminders.
+The ownership below describes deliberate changes and incident recovery; it does
+not promise unattended rotation. Preserve historical decryption and signing
+compatibility when planning key changes.
+
 - `craftedsignal-credentials` remains mounted by the server, worker, and
   migration Job. `MASTER_SECRET` is required for sessions, Temporal payload
   encryption, and tenant credential encryption. Do not regenerate it without a

@@ -4,6 +4,7 @@ name: Deploy Threat Bot
 concurrency:
   group: production-changes
   cancel-in-progress: false
+  queue: max
 
 on:
   workflow_dispatch:
@@ -22,10 +23,15 @@ on:
         description: 'Publish only: optional full commit SHA of a reviewed same-repository configuration branch'
         required: false
         type: string
+      expected_revision:
+        description: 'Optional exact main commit that passed CI; rejects a raced or stale dispatch.'
+        required: false
+        type: string
 
 permissions: {}
 
 env:
+  EXPECTED_REVISION: ${{ inputs.expected_revision }}
   AR_REGISTRY: europe-west1-docker.pkg.dev
   AR_IMAGE: craftedsignal-shared/craftedsignal/threat-bot
   GKE_REGION: europe-west1
@@ -229,7 +235,7 @@ jobs:
 
       - name: Authenticate to Google Cloud
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
         with:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}
@@ -266,7 +272,7 @@ jobs:
           {
             echo '## Threat Bot released image mirrored'
             echo "Immutable image: ${AR_REGISTRY}/${AR_IMAGE}@${DIGEST}"
-            echo 'Review the paired manifest, release record and exact validated configuration patch. After merge, dispatch action=deploy with version and configuration_revision empty.'
+            echo 'Review the paired manifest, release record and exact validated configuration patch. After merge, successful CI automatically deploys the reviewed production pins.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Recheck current main before operation
@@ -316,7 +322,7 @@ jobs:
 
       - name: Authenticate to Google Cloud
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
         with:
           workload_identity_provider: ${{ github.event.repository.private == true && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER }}
           audience: ${{ github.event.repository.private == false && secrets.GCP_PUBLIC_WORKLOAD_IDENTITY_PROVIDER || '' }}

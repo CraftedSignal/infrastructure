@@ -532,7 +532,7 @@ class RepositorySecurityTest(unittest.TestCase):
                 self.assertFalse(check['ok'])
                 self.assertIn('unavailable', check)
 
-    def test_policy_requires_independent_pr_review_with_owner_only_bypass_and_binds_check_identity(self):
+    def test_policy_requires_checked_pr_without_manual_approval_and_binds_check_identity(self):
         policy = self.load().load_policy()
         ruleset = policy['public_ruleset']
         # The organization owner role is the only exemption; GitHub reports its actor_id as null.
@@ -541,9 +541,10 @@ class RepositorySecurityTest(unittest.TestCase):
         rules = {rule['type']: rule.get('parameters', {}) for rule in ruleset['rules']}
         self.assertIn('deletion', rules)
         self.assertIn('non_fast_forward', rules)
-        self.assertTrue(rules['pull_request']['require_code_owner_review'])
+        self.assertEqual(0, rules['pull_request']['required_approving_review_count'])
+        self.assertFalse(rules['pull_request']['require_code_owner_review'])
+        self.assertFalse(rules['pull_request']['require_extra_approval_for_unattributed_changes'])
         self.assertFalse(rules['pull_request']['require_last_push_approval'])
-        self.assertEqual(1, rules['pull_request']['required_approving_review_count'])
         self.assertEqual([{'context': name, 'integration_id': 15368} for name in [
             'repository-checks', 'secret-scan', 'Manifest and workflow validation',
             'Terraform validation (prod)', 'Terraform validation (shared)']],

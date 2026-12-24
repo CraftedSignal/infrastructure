@@ -418,48 +418,30 @@ resource "google_project_service" "prod" {
 
 # Pre-create secrets that prod environment reads as data sources
 resource "google_secret_manager_secret" "prod_slack_webhook" {
-  secret_id = "slack-webhook-token"
+  secret_id = local.terraform_managed_prod_secret_ids.slack_webhook
   project   = google_project.prod.project_id
 
   replication {
     auto {}
   }
 
-  topics {
-    name = google_pubsub_topic.secret_rotation.id
-  }
-
-  rotation {
-    next_rotation_time = local.secret_rotation_next_time
-    rotation_period    = "5184000s"
-  }
-
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
-    time_sleep.secret_rotation_publisher_propagation,
+    google_secret_manager_secret_iam_member.terraform_prod_managed_secret_update,
   ]
 }
 
 resource "google_secret_manager_secret" "prod_license_key" {
-  secret_id = "craftedsignal-license-key"
+  secret_id = local.terraform_managed_prod_secret_ids.license_key
   project   = google_project.prod.project_id
 
   replication {
     auto {}
   }
 
-  topics {
-    name = google_pubsub_topic.secret_rotation.id
-  }
-
-  rotation {
-    next_rotation_time = local.secret_rotation_next_time
-    rotation_period    = "5184000s"
-  }
-
   depends_on = [
     google_project_service.prod["secretmanager.googleapis.com"],
-    time_sleep.secret_rotation_publisher_propagation,
+    google_secret_manager_secret_iam_member.terraform_prod_managed_secret_update,
   ]
 }
 

@@ -22,9 +22,6 @@ module "downloads" {
   licenses_github_app_id          = var.downloads_licenses_github_app_id
   licenses_github_installation_id = var.downloads_licenses_github_installation_id
 
-  secret_rotation_topic     = "projects/${var.project_id}/topics/secret-rotation-prod"
-  secret_rotation_next_time = local.secret_rotation_next_time
-
   security_policy_id      = module.shared_waf.security_policy_id
   ssl_policy_id           = google_compute_ssl_policy.production_modern.id
   public_invocation       = var.downloads_public_invocation

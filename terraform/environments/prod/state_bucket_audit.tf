@@ -2,6 +2,13 @@ locals {
   prod_state_bucket_name        = "craftedsignal-tfstate-prod-589210153874"
   prod_state_expected_principal = "sa-terraform-prod@${var.project_id}.iam.gserviceaccount.com"
 
+  # KMS cleanup lists encryption metadata before retaining or retiring key
+  # versions. This never permits object-content reads or changes audit capture.
+  prod_state_key_inventory_filter = templatefile("${path.module}/../../modules/monitoring/state-key-inventory-filter.tftpl", {
+    bucket_name = local.prod_state_bucket_name
+    principal   = "kms-version-cleanup@${var.project_id}.iam.gserviceaccount.com"
+  })
+
   prod_state_audit_config_changes_filter = <<-EOT
     resource.type="project"
     AND resource.labels.project_id="${var.project_id}"
@@ -62,6 +69,7 @@ locals {
     AND resource.labels.bucket_name=${jsonencode(local.prod_state_bucket_name)}
     AND log_id("cloudaudit.googleapis.com/data_access")
     AND NOT (protoPayload.authenticationInfo.principalEmail="${local.prod_state_expected_principal}")
+    AND NOT (${local.prod_state_key_inventory_filter})
   EOT
 }
 
@@ -106,7 +114,7 @@ resource "google_logging_project_sink" "state_bucket_audit" {
 resource "google_logging_metric" "state_bucket_unexpected_access" {
   project     = var.project_id
   name        = "terraform_state_unexpected_access"
-  description = "Count production state-bucket data access by identities other than the production Terraform identity."
+  description = "Count unexpected production state access, excluding only Terraform and successful KMS encryption-metadata inventory lists."
   bucket_name = google_logging_project_bucket_config.state_bucket_audit.name
   filter      = local.prod_state_unexpected_access_filter
 
@@ -175,7 +183,7 @@ resource "google_monitoring_alert_policy" "state_bucket_unexpected_access" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "A principal other than the production Terraform identity accessed the production state bucket. Review the matching Cloud Audit Log entry in the locked production terraform-state-audit bucket."
+    content   = "Unexpected production state-bucket access occurred. Only the production Terraform identity and successful storage.objects.list encryption-metadata inventory by the production KMS cleanup account are expected. Object-content reads by KMS cleanup still alert. Review the matching entry in the locked production terraform-state-audit bucket."
   }
 
   lifecycle {

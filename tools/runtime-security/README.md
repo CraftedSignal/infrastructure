@@ -49,7 +49,10 @@ actual execution are verified.
 * Actual digest/platform pairs are deduplicated, retaining their workload uses.
   All observed known first-party artifacts are compared with their current Git
   pins. Missing required app/Threat Bot/notifier/Temporal artifacts, drift or untracked
-  first-party repositories fail. First-party pins currently describe single
+  first-party repositories fail. An image is first-party when its registry
+  belongs to a scanned project (the `cloud_run` projects in `config.json`), in
+  any Artifact Registry location or legacy Container Registry host.
+  First-party pins currently describe single
   platform manifests; a future index/child-manifest mismatch needs explicit
   verification rather than silently accepting a different digest.
   The private Temporal server pin reads the approved release tag and digest
@@ -126,9 +129,17 @@ before declaring the workflow operational.
 
 ## Daily findings and operator review
 
-Scans are scheduled at **04:17 and 16:17 UTC**. A failed scan or archive fails
-the Actions run and publishes a status-only event to Cloud Logging. Cloud
-Monitoring sends an alert through the configured emergency-activity channel.
+Scans are scheduled at **04:17 and 16:17 UTC**. Every run writes one status
+entry to Cloud Logging in the shared project: `status`, `reason`, `run_id` and
+`run_attempt`. `scan_status.py` builds it. `reason` lists the distinct fixed
+diagnostic codes of the run (the scanner's issue codes, plus
+`high_critical_vulnerabilities`, `private_archive_failed`, `scan_not_run`,
+`scan_failed_without_summary` and `scan_failed_unclassified`). It never holds an
+image, a resource, a finding or a count; anything that is not a fixed code is
+sent as `unrecognized_issue`. A failed scan or archive fails the Actions run, and
+Cloud Monitoring sends one alert per failed run that shows the reason, the
+Actions run and the private report object. The public Actions log still shows
+only pass or fail.
 A separate missing-status alert detects a scanner that stops reporting for 23
 hours, including failures before cloud authentication; it is enabled only after
 a real scanner status point and notification delivery are verified. If status
@@ -177,3 +188,39 @@ The required bot pin follows the sole authoritative manifest,
 an allowed pin alias. Running the old image therefore reports a missing reviewed
 pin until the cutover rollout completes; missing-image and digest-drift checks
 remain enforced. Persisted namespace and workload names remain `ti-bot`.
+
+The operator recovery utility is pinned through its reviewed record,
+`tools/threat-bot-recovery/utility-record.json`. It runs only during operator
+maintenance, so the pin is not required: its absence passes, the reviewed
+digest passes, and any other digest of that repository reports drift. Another
+first-party image started by hand still reports a missing reviewed pin; give it
+a reviewed record and a pin here before running it across a scheduled scan.
+
+A deploy leaves a Cloud Run service reconciling for a minute or two, and the
+public site is deployed after every publication. A service or serving revision
+that is reconciling when the scan reads it is read again every 10 seconds
+until Cloud Run has settled it. All such waits of one scan share 5 minutes. A
+rollout that has not finished by then reports `cloud_run_reconciling`, so a
+stuck deploy is still found. Jobs, executions and tasks are not waited for.
+
+A merged pin runs only after the deploy that follows the merge. Until then the
+workload still runs the image the pin named before, which was reviewed as
+well. For 30 minutes after the commit that changed a pin, the scan accepts that
+replaced image next to the new one; the time comes from the commit, and an
+unrelated edit of the pin's file does not restart it. After 30 minutes the
+replaced image reports drift, so a rollout that did not finish is still found.
+The scan reads this from the last 20 commits of its checkout. Without history,
+or when an earlier revision of the pin cannot be read, there is no grace.
+
+One first-party image has no Git pin by design. The public feed site is rebuilt
+and deployed by the protected site workflow of the feed repository on every
+publication, and Terraform leaves that image to the workflow, so each scan sees
+a new digest. `workflow_releases` in `config.json` records this: the
+repository, the one Cloud Run service that may run it, and the workflow that
+owns its releases. The image passes the pin check only as a revision of that
+service; the same image in a pod, a job or another service reports a missing
+reviewed pin, and so does any other repository of that registry. The scan does
+not verify which workflow run produced the served digest. Its vulnerability
+scan is unchanged. A malformed declaration, one outside the scanned projects,
+or one for a repository that also has a pin fails the scan with
+`invalid_first_party_policy`.

@@ -26,15 +26,19 @@ class ProductionPlanSafetyTest(unittest.TestCase):
             self.assertNotIn(approval.read_text(), result.stdout + result.stderr)
             self.assertNotEqual(0, subprocess.run(command, input=json.dumps(plan), capture_output=True, text=True).returncode)
 
-    def test_both_apply_jobs_require_separate_private_approvals(self):
+    def test_both_apply_jobs_require_safety_without_private_approval_fingerprints(self):
         workflow = WORKFLOW.read_text()
         shared = workflow.split('  terraform:\n', 1)[1].split('  terraform-prod:\n', 1)[0]
         prod = workflow.split('  terraform-prod:', 1)[1].split('\n  drift:', 1)[0]
         for job, scope in ((shared, 'shared'), (prod, 'production')):
             with self.subTest(scope=scope):
-                self.assertIn('--require-approval < "$TF_PLAN_JSON_FILE"', job)
-                self.assertIn(f"steps.{scope}_plan_approval.outcome == 'success'", job)
-                self.assertLess(job.index(f'id: {scope}_plan_approval'), job.index('- name: Terraform Apply'))
+                self.assertFalse('--require-approval' in job, 'Apply still requires a private approval')
+                self.assertFalse('APPROVED_' in job, 'Apply still requires an approval fingerprint')
+                self.assertFalse('public-runner-approval.py' in job, 'Apply still waits for human approval')
+                self.assertIn(f"steps.{scope}_plan_safety.outcome == 'success'", job)
+                self.assertLess(job.index(f'id: {scope}_plan_safety'), job.index('- name: Terraform Apply'))
+                apply_scope = 'shared' if scope == 'shared' else 'prod'
+                self.assertIn(f'bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" {apply_scope}', job)
 
     def test_apply_requires_an_exact_privately_approved_plan(self):
         plan = {'format_version': '1.2', 'timestamp': 'first', 'resource_changes': [
@@ -228,7 +232,7 @@ class ProductionPlanSafetyTest(unittest.TestCase):
         self.assertIn("steps.production_plan_safety.outcome == 'success'", production_job)
         self.assertLess(production_job.index(plan_show), production_job.index(checker))
         self.assertLess(production_job.index(checker), production_job.index('- name: Terraform Apply'))
-        self.assertIn('terraform apply -auto-approve -input=false -lock-timeout=5m "$TF_PLAN_FILE"', production_job)
+        self.assertIn('bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" prod', production_job)
 
 
 if __name__ == '__main__':

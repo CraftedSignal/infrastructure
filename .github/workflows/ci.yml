@@ -80,7 +80,7 @@ jobs:
           GOWORK: "off"
         run: go test ./...
       - name: Validate workflow syntax
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+        run: bash .github/scripts/lint-workflows.sh go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   terraform:
     name: Terraform validation (${{ matrix.environment }})
@@ -140,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, feed-site, feed-reader, threat-feed-storage, downloads, kms-version-cleanup, networking]
+        module: [security, shared-waf, error_reporting, monitoring, feed-notifier, feed-site, feed-reader, threat-feed-storage, downloads, kms-version-cleanup, networking, change-alerts]
     defaults:
       run:
         working-directory: terraform/modules/${{ matrix.module }}
@@ -161,6 +161,13 @@ jobs:
           terraform validate -no-color
           terraform test -no-color
 
+      - name: Evaluate actual budget policy CEL boundaries without cloud access
+        if: ${{ matrix.module == 'security' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/budget-cel-tests"
+          "$RUNNER_TEMP/budget-cel-tests/bin/python" -m pip install -r "$GITHUB_WORKSPACE/terraform/environments/shared/tests/requirements-cel.txt"
+          "$RUNNER_TEMP/budget-cel-tests/bin/python" tests/budget_drs_condition_test.py
+
   release:
     name: Publish infrastructure snapshot
     needs: [regression-tests, terraform, terraform-security-modules]
@@ -174,9 +181,11 @@ jobs:
     permissions:
       contents: write
       checks: read
+      actions: write
     concurrency:
       group: infrastructure-release
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Checkout the validated source and complete version history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -188,3 +197,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/release-infrastructure.py
+
+      - name: Deploy validated production source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
+          gh workflow run deploy-infra.yml --repo "$GITHUB_REPOSITORY" --ref main -f environment=prod -f action=apply -f deployment_scope=full -f expected_revision="$GITHUB_SHA"
+          gh workflow run deploy-threat-bot.yml --repo "$GITHUB_REPOSITORY" --ref main -f action=deploy -f expected_revision="$GITHUB_SHA"

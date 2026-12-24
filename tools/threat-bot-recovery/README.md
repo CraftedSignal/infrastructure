@@ -9,6 +9,8 @@ official base digest, actual AR manifest/config digests, and hashes of private
 scan/attestation evidence. A rebuild must be rescanned and approved at its actual
 new digest; the recipe does not promise identical build timestamps or bytes.
 Raw reports and production database material stay outside this repository.
+The runtime security scanner reads the record's image reference as the pin for
+this utility, so a Job that runs the recorded digest passes a scheduled scan.
 
 Before execution, verify the one live writer, PVC/PV, quota, enforced Binary
 Authorization, utility attestation, and retained disk snapshots. Render the Job

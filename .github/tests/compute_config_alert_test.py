@@ -18,11 +18,9 @@ ACTOR = "cloud-kubernetes-cluster-server@system.gserviceaccount.com"
 
 
 def compute_filter():
-    source = (ROOT / "terraform/modules/monitoring/alerts.tf").read_text()
-    resource = source.split(
-        'resource "google_monitoring_alert_policy" "compute_config_changes" {', 1
-    )[1].split('\nresource "', 1)[0]
-    match = re.search(r"filter = <<-EOT\n(.*?)^\s*EOT$", resource, re.M | re.S)
+    source = (ROOT / "terraform/modules/change-alerts/main.tf").read_text()
+    entry = source.split("\n    compute_config_changes = {\n", 1)[1].split("\n    }\n", 1)[0]
+    match = re.search(r"filter\s*=\s*<<-EOT\n(.*?)^\s*EOT$", entry, re.M | re.S)
     if not match:
         raise AssertionError("Compute alert must expose its constant log filter")
     return textwrap.dedent(match.group(1))

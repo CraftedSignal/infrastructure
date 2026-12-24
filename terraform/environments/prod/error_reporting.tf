@@ -18,10 +18,8 @@ module "error_reporting" {
     billing_account_id           = var.billing_account_id
     budget_id                    = var.billing_budget_id
     configurator_service_account = "sa-terraform-shared@${var.shared_project_id}.iam.gserviceaccount.com"
+    publisher_ready              = module.security.budget_publisher_ready
   }
-
-  secret_rotation_topic     = "projects/${var.project_id}/topics/secret-rotation-prod"
-  secret_rotation_next_time = local.secret_rotation_next_time
 
   shared_security_policy_id = module.shared_waf.security_policy_id
   ssl_policy_id             = google_compute_ssl_policy.production_modern.id

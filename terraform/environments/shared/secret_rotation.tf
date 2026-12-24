@@ -1,7 +1,5 @@
-locals {
-  secret_rotation_next_time = timeadd(time_static.secret_rotation.rfc3339, "1440h")
-}
-
+# Retain the existing time anchor and event channel while withdrawing manual-only
+# schedules. Future scheduling requires an automated issuer/consumer rotator.
 resource "time_static" "secret_rotation" {}
 
 resource "google_pubsub_topic" "secret_rotation" {

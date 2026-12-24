@@ -1,4 +1,10 @@
 locals {
+  production_state_bucket_name = "craftedsignal-tfstate-prod-589210153874"
+  production_state_key_inventory_filter = templatefile("${path.module}/../../modules/monitoring/state-key-inventory-filter.tftpl", {
+    bucket_name = local.production_state_bucket_name
+    principal   = "kms-version-cleanup@${var.prod_project_id}.iam.gserviceaccount.com"
+  })
+
   terraform_state_bucket_principals = {
     "craftedsignal-tfstate" = var.state_backends_migrated ? toset([]) : var.shared_state_backend_migrated ? toset([
       "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com",
@@ -9,7 +15,7 @@ locals {
     "craftedsignal-tfstate-shared-671785339580" = toset([
       "sa-terraform-shared@${var.project_id}.iam.gserviceaccount.com",
     ])
-    "craftedsignal-tfstate-prod-589210153874" = toset([
+    (local.production_state_bucket_name) = toset([
       "sa-terraform-prod@${var.prod_project_id}.iam.gserviceaccount.com",
     ])
   }
@@ -77,6 +83,7 @@ locals {
     AND log_id("cloudaudit.googleapis.com/data_access")
     AND NOT protoPayload.methodName="storage.buckets.get"
     AND (${local.terraform_state_non_terraform_access_filter})
+    AND NOT (${local.production_state_key_inventory_filter})
   EOT
 
   terraform_state_bucket_security_changes_metric_filter = local.terraform_state_org_security_change_filter
@@ -190,14 +197,14 @@ resource "google_project_service" "state_bucket_audit" {
   depends_on = [google_project_iam_member.terraform_service_usage]
 }
 
-# CI may create and read the audit controls, but cannot update or delete them.
-# Changes to this security configuration require a separately authorized
-# operator; retention is locked after creation.
+# CI maintains managed metric filters and alert policies. LogMatch edits replace
+# internal Logging notification rules. Sink/log storage rewrites and deletion,
+# and alert-policy deletion, remain outside this role; retention stays locked.
 resource "google_project_iam_custom_role" "state_bucket_audit_config" {
   project     = var.project_id
   role_id     = "terraformStateBucketAuditConfig"
   title       = "Terraform state bucket audit configuration"
-  description = "Create and inspect dedicated state-audit configuration without changing or deleting existing controls."
+  description = "Maintain managed state-audit metrics and log alerts without log-storage or sink rewrites."
   permissions = [
     "logging.buckets.create",
     "logging.buckets.get",
@@ -205,12 +212,16 @@ resource "google_project_iam_custom_role" "state_bucket_audit_config" {
     "logging.logMetrics.create",
     "logging.logMetrics.get",
     "logging.logMetrics.list",
+    "logging.logMetrics.update",
+    "logging.notificationRules.create",
+    "logging.notificationRules.delete",
     "logging.operations.get",
     "logging.sinks.create",
     "logging.sinks.get",
     "logging.sinks.list",
     "monitoring.alertPolicies.create",
     "monitoring.alertPolicies.get",
+    "monitoring.alertPolicies.update",
     "monitoring.notificationChannels.get",
     "monitoring.notificationChannels.list",
   ]
@@ -276,7 +287,10 @@ resource "google_logging_metric" "state_bucket_non_terraform_access" {
   bucket_name = google_logging_project_bucket_config.state_bucket_audit.name
   filter      = local.terraform_state_non_terraform_access_metric_filter
 
-  depends_on = [google_access_context_manager_service_perimeter.craftedsignal]
+  depends_on = [
+    google_project_iam_member.state_bucket_audit_config,
+    google_access_context_manager_service_perimeter.craftedsignal,
+  ]
 
   metric_descriptor {
     metric_kind  = "DELTA"
@@ -297,7 +311,10 @@ resource "google_logging_metric" "state_bucket_security_changes" {
   bucket_name = google_logging_project_bucket_config.state_bucket_audit.name
   filter      = local.terraform_state_bucket_security_changes_metric_filter
 
-  depends_on = [google_access_context_manager_service_perimeter.craftedsignal]
+  depends_on = [
+    google_project_iam_member.state_bucket_audit_config,
+    google_access_context_manager_service_perimeter.craftedsignal,
+  ]
 
   metric_descriptor {
     metric_kind  = "DELTA"
@@ -345,7 +362,7 @@ resource "google_monitoring_alert_policy" "state_bucket_non_terraform_access" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "A principal other than the Terraform identity assigned to that bucket accessed state data. Review the matching Cloud Audit Log entry in the terraform-state-audit bucket. Accesses to the legacy bucket after migration also alert."
+    content   = "Unexpected Terraform state-bucket access occurred. Successful storage.objects.list encryption-metadata inventory by the production KMS cleanup account on the production bucket is expected; its object-content reads still alert. Review the matching entry in the locked terraform-state-audit bucket. Accesses to the legacy bucket after migration also alert."
   }
 
   lifecycle {

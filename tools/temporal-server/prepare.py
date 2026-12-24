@@ -42,7 +42,7 @@ def main():
     provenance = {
         "build": {
             "toolchain": "go1.26.12", "goos": "linux", "goarch": "amd64", "cgo_enabled": 0,
-            "version": "1.32.2+craftedsignal.4",
+            "version": "1.32.2+craftedsignal.5",
             "flags": ["-mod=readonly", "-trimpath", "-buildvcs=true", "-ldflags=-s -w"],
         }
     }
