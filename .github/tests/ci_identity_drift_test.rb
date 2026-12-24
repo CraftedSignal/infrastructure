@@ -143,6 +143,132 @@ class CiIdentityDriftTest < Minitest::Test
     end
   end
 
+  HUMAN_ACCESS_CONFIG = "terraform/environments/prod/human_access.tf"
+  AUDIT_OPERATOR = "operator@reserved.example"
+  AUDIT_PRIVATE = /PRIVATE_DIAGNOSTIC|reserved\.example|roles\/|bindings/
+  STAGE_ONE_WARNING = /::warning::.*stage 1/
+
+  # Runs the real audit step against a fake gcloud. config: the Terraform
+  # source the audit reads (nil removes the file); gcloud_exit: status of the
+  # fake gcloud after it printed the policy.
+  def human_access_audit(bindings, config:, operator: AUDIT_OPERATOR, gcloud_exit: 0, policy: nil)
+    audit = workflow.dig("jobs", "drift", "steps").find { |step| step["name"] == "Check standing human production access" }
+    Dir.mktmpdir do |directory|
+      workspace = File.join(directory, "workspace")
+      FileUtils.mkdir_p([File.join(directory, "private"), File.join(workspace, "scripts"), File.join(workspace, File.dirname(HUMAN_ACCESS_CONFIG))])
+      FileUtils.cp(File.join(ROOT, "scripts/check-human-prod-access.py"), File.join(workspace, "scripts"))
+      File.write(File.join(workspace, HUMAN_ACCESS_CONFIG), config) unless config.nil?
+      executable = File.join(directory, "gcloud")
+      File.write(executable, "#!/bin/bash\n[[ \"$*\" == \"projects get-iam-policy test-project --format=json\" ]] || exit 99\nprintf '%s' \"$POLICY\"\nprintf 'PRIVATE_DIAGNOSTIC' >&2\nexit \"$GCLOUD_EXIT\"\n")
+      FileUtils.chmod(0o755, executable)
+      env = {"PATH" => "#{directory}:#{ENV.fetch('PATH')}", "PROJECT_ID" => "test-project", "GCLOUD_EXIT" => gcloud_exit.to_s,
+             "POLICY" => policy || {"bindings" => bindings}.to_json, "RUNNER_TEMP" => File.join(directory, "private"), "GITHUB_WORKSPACE" => workspace}
+      audit.fetch("env").each_key { |name| env[name] ||= "" }
+      env["HUMAN_OPERATOR_EMAIL"] = operator
+      stdout, stderr, status = Open3.capture3(env, "bash", "-c", audit.fetch("run"))
+      refute_match AUDIT_PRIVATE, stdout + stderr, "the public log must not show members, roles or diagnostics"
+      assert_empty Dir.children(env.fetch("RUNNER_TEMP")), "the private audit log must not stay on the runner"
+      [status.success?, stdout + stderr]
+    end
+  end
+
+  def committed_human_access_config
+    File.read(File.join(ROOT, HUMAN_ACCESS_CONFIG))
+  end
+
+  def human_access_config(adopt)
+    committed_human_access_config.sub(/(variable "human_owner_migration_adopt" \{.*?default\s*=\s*)(?:true|false)/m) { "#{Regexp.last_match(1)}#{adopt}" }
+  end
+
+  def owner(*members, role: "roles/owner", condition: nil)
+    {"role" => role, "members" => members}.merge(condition ? {"condition" => {"title" => condition, "expression" => "true"}} : {})
+  end
+
+  # The audit is a security boundary. Ways the stage-1 exception could let a
+  # standing human privilege through, or turn the check red for no reason:
+  #  1. it accepts another principal, or the operator plus another principal;
+  #  2. it accepts another basic role of the operator, alone or next to Owner;
+  #  3. it accepts a conditional Owner, which is not the membership Terraform tracks;
+  #  4. it accepts a look-alike address (suffix, prefix, wildcard, empty operator);
+  #  5. it stays armed after the committed default turns false, or when the
+  #     default cannot be read (file gone, block rewritten);
+  #  6. it mistakes a failed gcloud call, a malformed policy or another exit
+  #     status for "only the tracked Owner";
+  #  7. it publishes the member, the role or the diagnostics;
+  #  8. it passes without saying that the finding is still open;
+  #  9. it fails on the same principal written in another letter case.
+  def test_prod_human_access_audit_accepts_only_the_owner_that_stage_one_tracks
+    tracked = "user:#{AUDIT_OPERATOR}"
+    stage_one = human_access_config(true)
+    refute_equal stage_one, human_access_config(false), "The committed migration default must be readable"
+
+    success, output = human_access_audit([], config: stage_one)
+    assert success
+    assert_match(/audit clean/, output)
+    refute_match STAGE_ONE_WARNING, output
+
+    [[owner(tracked)],
+     [owner("user:Operator@Reserved.Example")],
+     [owner(tracked, "serviceAccount:automation@test-project.iam.gserviceaccount.com")],
+     [owner(tracked), owner(tracked, role: "roles/container.viewer")]].each do |bindings|
+      success, output = human_access_audit(bindings, config: stage_one)
+      assert success, "Only the tracked Owner remains: #{bindings.length} binding(s)"
+      assert_match STAGE_ONE_WARNING, output, "A passing run must still say that the standing Owner remains"
+      refute_match(/audit clean/, output)
+    end
+
+    {
+      "another user holds Owner" => [owner("user:someone@reserved.example")],
+      "operator and another user hold Owner" => [owner(tracked, "user:someone@reserved.example")],
+      "a group holds Owner next to the operator" => [owner(tracked, "group:ops@reserved.example")],
+      "a domain holds Owner" => [owner("domain:reserved.example")],
+      "everyone holds Owner" => [owner(tracked, "allUsers")],
+      "operator also holds Editor" => [owner(tracked), owner(tracked, role: "roles/editor")],
+      "operator holds Editor only" => [owner(tracked, role: "roles/editor")],
+      "operator Owner is conditional" => [owner(tracked, condition: "temporary")],
+      "operator holds Owner twice, once conditional" => [owner(tracked), owner(tracked, condition: "temporary")],
+      "address with a suffix" => [owner("#{tracked}.attacker.example")],
+      "address with a prefix" => [owner("user:not-#{AUDIT_OPERATOR}")],
+      "principal set" => [owner("principalSet://iam.googleapis.com/locations/global/workforcePools/pool/*")],
+    }.each do |name, bindings|
+      success, output = human_access_audit(bindings, config: stage_one)
+      refute success, name
+      refute_match STAGE_ONE_WARNING, output, name
+    end
+
+    {"" => "operator unset", "*" => "wildcard operator", "user:" => "member prefix as operator", "@reserved.example" => "domain as operator"}.each do |operator, name|
+      success, = human_access_audit([owner(tracked)], config: stage_one, operator: operator)
+      refute success, name
+    end
+
+    rewritten = stage_one.sub('variable "human_owner_migration_adopt"', 'variable "human_owner_migration"')
+    refute_equal stage_one, rewritten
+    {"stage 2 default" => human_access_config(false), "config missing" => nil, "config empty" => "", "variable renamed" => rewritten,
+     "default commented out" => stage_one.sub(/^(\s*)default(\s*=\s*true)/, '\1# default\2')}.each do |name, config|
+      success, output = human_access_audit([owner(tracked)], config: config)
+      refute success, name
+      refute_match STAGE_ONE_WARNING, output, name
+    end
+
+    [[1, [owner(tracked)], nil], [3, [owner(tracked)], nil], [3, [], ""], [0, [], "{"], [0, [], "[]"], [0, [], '{"bindings": [{"role": "roles/owner"}]}']].each do |gcloud_exit, bindings, policy|
+      success, output = human_access_audit(bindings, config: stage_one, gcloud_exit: gcloud_exit, policy: policy)
+      refute success, "gcloud exit #{gcloud_exit}, policy #{policy.inspect}"
+      refute_match STAGE_ONE_WARNING, output
+    end
+  end
+
+  # Today's repository: whatever stage the committed default declares, the
+  # audit must read it, so a reformatted variable block cannot change the verdict.
+  def test_prod_human_access_audit_reads_the_committed_migration_stage
+    default = committed_human_access_config[/variable "human_owner_migration_adopt" \{.*?default\s*=\s*(true|false)/m, 1]
+    refute_nil default, "human_owner_migration_adopt needs a literal default"
+    success, output = human_access_audit([owner("user:#{AUDIT_OPERATOR}")], config: committed_human_access_config)
+    assert_equal default == "true", success
+    assert_equal default == "true", output.match?(STAGE_ONE_WARNING)
+    _, stderr, status = Open3.capture3("python3", File.join(ROOT, "scripts/check-human-prod-access.py"), "--self-test")
+    assert status.success?, stderr
+  end
+
   def test_drift_helper_distinguishes_clean_drift_and_errors_without_disclosing_or_leaving_files
     helper = File.join(ROOT, ".github/scripts/check-terraform-drift.sh")
     assert File.file?(helper), "Missing confidential drift helper"

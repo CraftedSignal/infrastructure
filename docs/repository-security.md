@@ -98,6 +98,14 @@ The publisher uses the dedicated Artifact Registry writer identity `sa-ti-publis
 
 Publish remains the default so importing an image cannot silently deploy it. Deploy does not check out application source, build an image, resolve a mutable tag, or depend on a newly published image. A rollback requires a reviewed paired manifest/record change and a schema-compatible database. GitHub Actions PR creation and approval permissions remain disabled. Both operations are designed to run here after the public trust and branch protections are verified.
 
+After the exact current `main` commit passes all required source checks, CI queues
+the full production infrastructure apply and the committed Threat Bot deployment.
+The dispatches bind the tested revision; a raced or stale main revision fails
+before cloud authentication. The CI release job has `actions: write` for these
+dispatches and receives no cloud identity or secret inputs. Production workflows
+share a queue and retain saved-plan safety, image verification and rollout checks.
+Deployments do not require environment reviewers or private plan fingerprints.
+
 
 ## Public repository deployment
 

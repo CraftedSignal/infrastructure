@@ -10,6 +10,13 @@ expected while Owner remains. Independent automation recovery after a disruption
 and the other recovery drills below remain unverified. Keep Owner until those
 checks succeed; a clean Terraform plan does not close the least-privilege finding.
 
+During stage 1 every deployment and drift run used to end red on that audit, so
+a red run no longer told anyone that something new was wrong. The drift job now
+reports the one membership that Terraform tracks, the operator's unconditional
+Owner, as a warning on the run. Any other direct human Owner, Editor, Admin or
+Writer membership still fails it, and so does the same Owner once the committed
+default is `false`. The warning is the open finding: it stays until stage 2.
+
 Dedicated [emergency access](breakglass-access.md) has provisioned controls, and
 the operator reported on 2026-11-30 that emergency sign-in and alert delivery
 work. The GCP audit path, failed-login delivery and independent GCP recovery
@@ -189,7 +196,11 @@ gcloud projects get-iam-policy craftedsignal-prod --format=json \
   | python3 ../../../scripts/check-human-prod-access.py
 ```
 
-Require exit zero from both commands after expected grants expire. The policy
+Require exit zero from both commands after expected grants expire. The drift
+job adds `--stage-one-config terraform/environments/prod/human_access.tf`: while
+the default of `human_owner_migration_adopt` committed in that file is `true`,
+the operator's unconditional Owner alone gives exit status 3 instead of 1, which
+the job shows as a warning. That status never closes the finding. The policy
 check is intentionally separate: additive IAM member resources stop tracking a
 removed membership and cannot detect its later out-of-band reintroduction. Run
 the read-only gate alongside scheduled production drift checks. It fails closed

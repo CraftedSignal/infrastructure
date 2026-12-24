@@ -58,10 +58,10 @@ run "unprovisioned_accounts_leave_reviewed_perimeter_unchanged" {
     condition = toset(local.vpcsc_ingress_rules["terraform-shared"].operations["logging.googleapis.com"]) == toset([
       "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetBucket",
       "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink", "ConfigServiceV2.GetSink",
-      "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
+      "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric", "MetricsServiceV2.UpdateLogMetric",
       "Operations.GetOperation",
     ])
-    error_message = "The shared runner must not get Logging update/delete permissions or Logging wildcards."
+    error_message = "The shared runner may update managed log metrics but never update sinks/buckets, delete controls, or use Logging wildcards."
   }
 }
 
@@ -111,7 +111,7 @@ run "dedicated_human_and_sink_writer_have_distinct_scoped_ingress" {
         "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync",
         "ConfigServiceV2.GetSink", "ConfigServiceV2.CreateSink",
         "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks",
-        "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
+        "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric", "MetricsServiceV2.UpdateLogMetric",
         "Operations.GetOperation",
       ])
     ])

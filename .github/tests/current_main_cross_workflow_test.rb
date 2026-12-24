@@ -88,4 +88,31 @@ class CurrentMainCrossWorkflowTest < Minitest::Test
     end
   end
 
+  def test_dispatch_revision_is_bound_before_any_remote_operation
+    Dir.mktmpdir do |dir|
+      marker = File.join(dir, 'api-called')
+      cli = File.join(dir, 'gh')
+      File.write(cli, "#!/bin/sh\ntouch \"$MARKER\"\nprintf '%s\\n' \"$GITHUB_SHA\"\n")
+      File.chmod(0700, cli)
+      env = {'PATH'=>"#{dir}:#{ENV.fetch('PATH')}", 'GITHUB_SHA'=>'a'*40,
+             'GITHUB_REPOSITORY'=>'CraftedSignal/infrastructure', 'GH_TOKEN'=>'fixture', 'MARKER'=>marker}
+      script = File.join(ROOT, '.github/scripts/require-current-main.sh')
+      ['b'*40, 'invalid'].each do |expected|
+        _out, _err, status = Open3.capture3(env.merge('EXPECTED_REVISION'=>expected), 'bash', script)
+        refute status.success?
+        refute File.exist?(marker)
+      end
+      ['', 'a'*40].each do |expected|
+        _out, error, status = Open3.capture3(env.merge('EXPECTED_REVISION'=>expected), 'bash', script)
+        assert status.success?, error
+        assert File.exist?(marker)
+        File.delete(marker)
+      end
+    end
+    bot = workflow('deploy-threat-bot')
+    inputs = (bot['on'] || bot[true]).dig('workflow_dispatch', 'inputs')
+    assert_equal false, inputs.dig('expected_revision', 'required')
+    assert_equal '${{ inputs.expected_revision }}', bot.dig('env', 'EXPECTED_REVISION')
+  end
+
 end

@@ -47,6 +47,16 @@ resource "google_access_context_manager_access_level" "operator" {
 }
 
 locals {
+  # The pinned provider's managed audit-metric path; sink/bucket rewrites and
+  # deletion stay excluded, including when break-glass ingress is enabled.
+  terraform_shared_logging_methods = [
+    "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetSink",
+    "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink",
+    "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
+    "MetricsServiceV2.UpdateLogMetric",
+    "Operations.GetOperation",
+  ]
+
   vpcsc_wif_infra_principal    = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:CraftedSignal/infrastructure:ref:refs/heads/main"
   vpcsc_wif_platform_principal = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject/repo:CraftedSignal/platform:ref:refs/heads/main"
   vpcsc_infra_immutable_subjects = var.infrastructure_rebuild_cutover_enabled ? [
@@ -95,12 +105,6 @@ locals {
       operations = {
         "storage.googleapis.com" = ["google.storage.objects.get"]
       }
-    }
-    "feed-reader-runtime" = {
-      identities = ["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]
-      resources  = [local.vpcsc_prod]
-      source     = "*" # Cloud Run identity; bucket IAM restricts the approved catalog paths.
-      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
     }
     "ti-bot-runtime" = {
       identities = ["serviceAccount:ti-bot@craftedsignal-prod.iam.gserviceaccount.com"]
@@ -171,7 +175,7 @@ locals {
           "iamcredentials.googleapis.com",
         ] : service => ["*"]
         }, {
-        "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository"]
+        "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository", "ArtifactRegistry.SetIamPolicy"]
       })
     }
     # GetIamPolicy has no supported method/permission selector. Viewer is a
@@ -208,19 +212,24 @@ locals {
       source     = "*" # GitHub runner
       operations = {
         "artifactregistry.googleapis.com" = ["*"]
-        "logging.googleapis.com" = [
-          "ConfigServiceV2.ListBuckets",
-          "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetBucket",
-          "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink", "ConfigServiceV2.GetSink",
-          "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
-          "Operations.GetOperation",
-        ]
-        "monitoring.googleapis.com" = ["*"]
-        "storage.googleapis.com"    = ["*"]
+        "logging.googleapis.com"          = local.terraform_shared_logging_methods
+        "monitoring.googleapis.com"       = ["*"]
+        "storage.googleapis.com"          = ["*"]
       }
     }
     "platform-release" = {
       identities = ["serviceAccount:sa-platform-release@craftedsignal-shared.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_shared]
+      source     = "*" # GitHub runner
+      operations = {
+        "artifactregistry.googleapis.com" = [
+          "artifactregistry.googleapis.com/DockerRead",
+          "artifactregistry.googleapis.com/DockerWrite",
+        ]
+      }
+    }
+    "kms-publisher" = {
+      identities = ["serviceAccount:${google_service_account.kms_publish.email}"]
       resources  = [local.vpcsc_shared]
       source     = "*" # GitHub runner
       operations = {
@@ -381,7 +390,16 @@ locals {
 
   # Recovery source independence applies only to exact dedicated identities.
   # The sink writer is separate and receives only the shared Logging path.
-  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, var.enable_downloads ? {
+  # An optional reader has no runtime identity until its production deployment
+  # exists. A nonexistent principal rejects the entire ACM perimeter update.
+  vpcsc_ingress_rules = merge(local.vpcsc_ingress_rules_base, var.feed_reader_runtime_identity_ready ? {
+    "feed-reader-runtime" = {
+      identities = ["serviceAccount:feed-reader-prod@craftedsignal-prod.iam.gserviceaccount.com"]
+      resources  = [local.vpcsc_prod]
+      source     = "*" # Cloud Run identity; bucket IAM restricts the approved catalog paths.
+      operations = { "storage.googleapis.com" = ["google.storage.objects.get"] }
+    }
+    } : {}, var.enable_downloads ? {
     "github-wif-downloads" = {
       identities = [local.downloads_release_principal_set]
       resources  = [local.vpcsc_shared]
@@ -402,14 +420,8 @@ locals {
     } : {}, local.breakglass_enabled ? {
     "terraform-shared" = merge(local.vpcsc_ingress_rules_base["terraform-shared"], {
       operations = merge(local.vpcsc_ingress_rules_base["terraform-shared"].operations, {
-        # The shared runner may create and read audit controls but cannot
-        # rewrite/delete them. CI may observe the organization sink only.
-        "logging.googleapis.com" = [
-          "ConfigServiceV2.GetBucket", "ConfigServiceV2.CreateBucketAsync", "ConfigServiceV2.GetSink",
-          "ConfigServiceV2.ListBuckets", "ConfigServiceV2.ListSinks", "ConfigServiceV2.CreateSink",
-          "MetricsServiceV2.ListLogMetrics", "MetricsServiceV2.CreateLogMetric", "MetricsServiceV2.GetLogMetric",
-          "Operations.GetOperation",
-        ]
+        # Keep the normal shared metric boundary during recovery.
+        "logging.googleapis.com" = local.terraform_shared_logging_methods
       })
     })
     "breakglass-humans" = {

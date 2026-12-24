@@ -46,7 +46,7 @@ jobs:
       - name: Validate schemas, state identities, and release boundaries
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/threat-bot-tools/actionlint"
+          bash .github/scripts/lint-workflows.sh "$RUNNER_TEMP/threat-bot-tools/actionlint"
           "$RUNNER_TEMP/threat-bot-tools/kubeconform" -strict -summary -kubernetes-version 1.34.0 k8s/threat-bot/*.yaml
           bash k8s/tests/threat-bot-durability.sh
           bash k8s/tests/threat-bot-boundaries.sh

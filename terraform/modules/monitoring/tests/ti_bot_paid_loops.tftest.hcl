@@ -70,16 +70,47 @@ run "retained_retry_signals_distinguish_repeated_grounding" {
 run "cost_warnings_require_sustained_volume_and_reuse_existing_channels" {
   command = plan
 
+  # Two conditions joined by AND sent two notifications for one opening. One
+  # PromQL condition returns one series, so one opening sends one message.
   assert {
     condition = (
       google_monitoring_alert_policy.ti_bot_grounding_cost.severity == "WARNING" &&
-      google_monitoring_alert_policy.ti_bot_grounding_cost.combiner == "AND" &&
-      length(google_monitoring_alert_policy.ti_bot_grounding_cost.conditions) == 2 &&
-      alltrue([for c in google_monitoring_alert_policy.ti_bot_grounding_cost.conditions : c.condition_threshold[0].duration == "1800s"]) &&
-      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_threshold[0].denominator_filter != "" &&
-      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[1].condition_threshold[0].threshold_value >= 30
+      google_monitoring_alert_policy.ti_bot_grounding_cost.combiner == "OR" &&
+      length(google_monitoring_alert_policy.ti_bot_grounding_cost.conditions) == 1 &&
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_prometheus_query_language[0].duration == "1800s" &&
+      google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_prometheus_query_language[0].evaluation_interval == "300s"
     )
-    error_message = "A single grounding rejection must not notify: repair share and a material call volume must both persist for thirty minutes."
+    error_message = "A single grounding rejection must not notify, and one opening must send one notification: the repair share and the call volume are one condition that has to hold for half an hour."
+  }
+
+  # A half-hour window measured one poll burst, and half of grounding calls is
+  # the normal share: the policy opened about once a day on ordinary work.
+  # This is the expression checked against production data on 2026-12-23: it
+  # returns the same sums as the 24-hour threshold conditions it replaces. A
+  # user-defined log-based metric can be alerted on for 25 hours at most, so
+  # the day window plus the half-hour duration must stay within that.
+  assert {
+    condition = google_monitoring_alert_policy.ti_bot_grounding_cost.conditions[0].condition_prometheus_query_language[0].query == join(" ", [
+      "(sum(increase(logging_googleapis_com:user_ti_bot_llm_calls_prod{monitored_resource=\"k8s_container\",stage=~\"grounding_repair|grounding_recheck\"}[1d]))",
+      "/ sum(increase(logging_googleapis_com:user_ti_bot_llm_calls_prod{monitored_resource=\"k8s_container\",stage=~\"grounding|grounding_repair|grounding_recheck\"}[1d])) > 0.65)",
+      "and (sum(increase(logging_googleapis_com:user_ti_bot_llm_calls_prod{monitored_resource=\"k8s_container\",stage=~\"grounding_repair|grounding_recheck\"}[1d])) > 600)",
+    ])
+    error_message = "The repair cost warning must measure a full day: a share one repair round per rejected brief cannot reach in normal work (two thirds is its ceiling), at a material daily volume."
+  }
+
+  assert {
+    condition = alltrue([
+      for text in ["grounding initial assessment", "finding_categories", "retaining ungrounded item for retry", "than 65% of all grounding calls and more than 600."] :
+      strcontains(google_monitoring_alert_policy.ti_bot_grounding_cost.documentation[0].content, text)
+    ])
+    error_message = "The warning must state its measured thresholds and say how to find the finding class that drives the repair work."
+  }
+
+  assert {
+    condition = [for c in google_monitoring_alert_policy.ti_bot_grounding_cost.conditions : c.display_name] == [
+      "Repair/recheck above 65% of grounding calls and above 600 calls over a day",
+    ]
+    error_message = "The condition must name the thresholds it applies."
   }
 
   assert {
