@@ -13,6 +13,7 @@ data:
     llm:
       provider: vertexai
       model: gemini-3.1-flash-lite
+      grounding_review_model: gemini-3.5-flash
       project: craftedsignal-prod
       location: eu
       batch:

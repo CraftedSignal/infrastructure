@@ -494,15 +494,14 @@ resource "google_storage_bucket" "audit_logs" {
   }
 }
 
-# Shrink the default Cloud Logging bucket retention from 30 → 7 days.
-# Audit logs still land in the dedicated GCS bucket above, so nothing
-# operationally important is lost; this only affects transient stdout/stderr
-# from workloads, which we rarely need past a week.
+# Production incidents can span several releases. Keep a month of application
+# evidence so a two-week investigation does not lose its first half. Audit
+# archives are separate and do not contain this application stdout/stderr.
 resource "google_logging_project_bucket_config" "default" {
   project        = var.project_id
   location       = "global"
   bucket_id      = "_Default"
-  retention_days = 7
+  retention_days = var.environment == "prod" ? 30 : 7
 }
 
 # GKE's own Data Access traffic is not archived: control-plane components,
