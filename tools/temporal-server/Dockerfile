@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 docker.io/temporalio/server:1.32.3@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
+FROM --platform=linux/amd64 docker.io/temporalio/server:1.32.4@sha256:2626fe0b9d50c6db7337f079442c9ac2ea2b141306d16ba4ed1645e73b8e2139
 LABEL com.craftedsignal.temporal.patchset="20261221.5" \
       com.temporal.server.version="1.32.2+craftedsignal.5" \
       org.opencontainers.image.version="1.32.2+craftedsignal.5"
