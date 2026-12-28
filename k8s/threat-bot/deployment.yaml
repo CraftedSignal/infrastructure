@@ -5,7 +5,7 @@ metadata:
   namespace: ti-bot
   annotations:
     threat-bot.craftedsignal.io/source-repository: "CraftedSignal/threat-bot"
-    threat-bot.craftedsignal.io/source-revision: "71a67e68d9ab2008c29b6539b81065e52af4eeb0"
+    threat-bot.craftedsignal.io/source-revision: "78c238a4beb6e14029237aeb3c62f524804b1715"
   labels:
     app.kubernetes.io/name: ti-bot
 spec:
@@ -21,7 +21,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ti-bot
-        app.kubernetes.io/version: "71a67e68d9ab2008c29b6539b81065e52af4eeb0"
+        app.kubernetes.io/version: "78c238a4beb6e14029237aeb3c62f524804b1715"
       annotations:
         threat-bot.craftedsignal.io/config-sha256: "35a3037115a39e4e048df6418b26a423bd11424ba7e680e6f7c419922dd7d089"
     spec:
@@ -36,8 +36,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ti-bot
-          # Source: CraftedSignal/threat-bot@71a67e68d9ab2008c29b6539b81065e52af4eeb0. Digest-pinned release.
-          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:12e0921bf45ac94a479bd454505960bc054adb530b8830daa8b1ed63f86289e5
+          # Source: CraftedSignal/threat-bot@78c238a4beb6e14029237aeb3c62f524804b1715. Digest-pinned release.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:2346060671348d4eeaec3d9e0275b2fb6b3cfbecba12cb26965602d1e484db9a
           imagePullPolicy: IfNotPresent
           args: ["-config=/app/config/config.yaml", "run"]
           securityContext:
