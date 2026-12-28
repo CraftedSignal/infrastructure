@@ -87,6 +87,13 @@ jobs:
             org.opencontainers.image.source=https://github.com/CraftedSignal/infrastructure
             org.opencontainers.image.revision=${{ github.sha }}
 
+      - name: Verify image trust store as non-root
+        working-directory: tools/kms-version-cleanup
+        env:
+          CONTAINER_ENGINE: docker
+          CLEANUP_IMAGE: ${{ steps.image.outputs.imageid }}
+        run: sh test-image.sh "$CLEANUP_IMAGE"
+
       - name: Recheck current main before operation
         env:
           GH_TOKEN: ${{ github.token }}
