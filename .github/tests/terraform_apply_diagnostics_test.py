@@ -81,7 +81,7 @@ os.execv(os.environ['REAL_PYTHON'],[os.environ['REAL_PYTHON']]+sys.argv[1:])
 ''')
         python.chmod(0o700)
         show = root / 'plan.json'
-        release = json.loads((ROOT / '.github/releases/notifier-8e5ce59.json').read_text())
+        release = json.loads((ROOT / '.github/releases/notifier-3883da1.json').read_text())
         notifier = {'template': [{'containers': [{'image': release['image'] + '@' + release['digest']}]}]}
         show.write_text(json.dumps({'format_version': '1.2', 'complete': True, 'applyable': True,
                                     'errored': False, 'resource_changes': [{

@@ -21,7 +21,7 @@ import tarfile
 import urllib.parse
 import urllib.request
 
-RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-8e5ce59.json').read_text())
+RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'releases/notifier-3883da1.json').read_text())
 MAX_BLOB = 256 * 1024 * 1024
 GO_VULNDB = 'https://vuln.go.dev'
 # govulncheck reads the live database on every run and reports only when its
