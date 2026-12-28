@@ -54,7 +54,7 @@ class NotifierAttestCallerTest(unittest.TestCase):
         self.releases.mkdir()
         for name in ('notifier-attest.py', 'classify-terraform-plan.py'):
             shutil.copyfile(SCRIPT.with_name(name), self.scripts / name)
-        release_path = SCRIPT.parent.parent / 'releases/notifier-8e5ce59.json'
+        release_path = SCRIPT.parent.parent / 'releases/notifier-3883da1.json'
         shutil.copyfile(release_path, self.releases / release_path.name)
         self.release = json.loads(release_path.read_text())
         self.work = self.root / 'work'

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/feed-notifier",
+  "digest": "sha256:524a74cac43f6ee90eefd2afa0a7ee25aa14201b35a504f48402f7b625782093",
+  "previous_digest": "sha256:f57052dec50d85cc41f8c4d951bf0181b60432611baecd0f3ecc12add899f467",
+  "source_revision": "3883da1d07a629fdb2a726aa7d092e1064cbe6c0",
+  "binary_sha256": "36cce39cc65812b216247345f435cadf740f29de6d0667a3ff62fe3a86a13a54",
+  "binary_path": "app/feed-notifier",
+  "go_version": "go1.27.5",
+  "modules": {
+    "golang.org/x/net": "v0.64.0",
+    "golang.org/x/crypto": "v0.60.0",
+    "go.opentelemetry.io/otel": "v1.47.0",
+    "go.opentelemetry.io/otel/log": "v1.47.0",
+    "go.opentelemetry.io/otel/metric": "v1.47.0",
+    "go.opentelemetry.io/otel/trace": "v1.47.0"
+  },
+  "runtime_asset_entries": 632,
+  "runtime_inventory_sha256": "a7eb1d0c7ff1301bfd49bf5ce02a5e00040403153fac78ba4c51f7776101f9c4",
+  "assembly": "private native operator fresh-scratch OCI assembly; Dockerfile was not executed",
+  "claims": {
+    "dockerfile_executed": false,
+    "slsa_provenance": false,
+    "independent_reproducibility": false
+  },
+  "private_evidence_sha256": {
+    "actual_artifact_review": "9e81cbd0740ece5020815d2464b31113ede7fda50eec092569757fc1792f0e65",
+    "operator_statement": "9ff9f9fff04821f922f4515b56c29a24fbefe21141cddf69198760440398b069",
+    "govulncheck": "be3d3634ee8d92d2edf2038fa8193a0bd880853633a2e2563e6ae5032ce9cd7e",
+    "govulncheck_module_audit": "0e26f3b83777ac5806a27b3bff3f9035b703f1f5bfa6907dfb78d9f647c7b778",
+    "trivy": "d11556348f024cf71b4a375124e325d8c1d554fc78a9879f6e411be444eb3415",
+    "trivy_environment_supplement": "120bf50963f6b0893cc60aeb338720144fcabfe3413bb8af597fc2e4704ec15c",
+    "sbom": "3678e39a7ff040fb3b6edf701b38f90fad28cca28b8bbee905e0fcd938ae7258"
+  }
+}
