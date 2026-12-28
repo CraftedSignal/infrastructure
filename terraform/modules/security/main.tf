@@ -44,6 +44,17 @@ resource "google_project_iam_audit_config" "all_services" {
   }
 }
 
+# Attribute model invocation failures to their caller without recording prompts
+# or responses. GenerateContent uses DATA_READ, not ADMIN_READ or DATA_WRITE.
+resource "google_project_iam_audit_config" "vertex_ai" {
+  project = var.project_id
+  service = "aiplatform.googleapis.com"
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+}
+
 resource "google_project_iam_audit_config" "storage" {
   project = var.project_id
   service = "storage.googleapis.com"
