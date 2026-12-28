@@ -2420,13 +2420,14 @@ resource "google_monitoring_alert_policy" "ti_bot_unbriefed_cve" {
       **Its items:** $${log.extracted_label.item_states}
       **Held drafts:** $${log.extracted_label.held_drafts}
 
-      Several sources name this CVE as their subject, no approved brief lists it, and its item or draft has been stuck for hours. The bot repeats this notice until a brief is published or the draft is rejected.
+      Several sources name this CVE; no approved brief lists it. This notice repeats while source-count and age checks hold.
 
-      1. If a draft is held, read why: `${local.ti_bot_cli} drafts show DRAFT_ID`. The line "Validation Notes" names the finding that holds it.
-      2. Decide about the draft. The bot publishes a held draft itself once its finding no longer holds: each run checks the held drafts of the last week again, and each bot release asks once more for a hunt lead that is missing. `drafts approve --publish DRAFT_ID` publishes the draft only when the finding no longer holds. While it holds, the publication is refused, also when the command exits without an error, so read `drafts show DRAFT_ID` afterwards; the draft has to be corrected first (`drafts correct-pending`). `drafts reject DRAFT_ID --reason ...` ends it, and a rejected draft no longer counts.
-      3. Without a held draft, the item states say where it waits: `queued` and `checkpointed` are still in the pipeline, `quarantined` was set aside by a check. A bot release replays a quarantined item itself, once, when another release gave it up and the item's source names the CVE. If the bot log has `replaying its given-up item` for this CVE, that retry produced no brief either. `sources unbriefed-cves` lists every CVE in this state and `sources replay SOURCE_ITEM_ID` processes an item again. When its source no longer lists the item, the command says whether a copy is kept, and `--kept-copy`, written before the IDs, replays that copy.
+      1. Held draft: `${local.ti_bot_cli} drafts show DRAFT_ID`. Read "Validation Notes". Correct it with `drafts correct-pending`; `drafts approve --publish DRAFT_ID` refuses publication while the finding holds. Read the draft again afterwards. `drafts reject DRAFT_ID --reason ...` ends that draft.
+      2. No draft: `sources unbriefed-cves` lists coverage gaps. `queued` waits for processing; `checkpointed` is saved work. Its `checkpoint_statuses`: `grounding_evidence_contract` is unusable checker evidence, `discovery_claim_unsupported` a claim assessment, `editorial_review` a quality hold. These are stored outcomes, not fresh factual verdicts; `checkpoint_statuses_partial` flags omitted checkpoints.
+      3. Technical contract failures have bounded retries, then retained `source_review_ids`. `sources review list` pages every open review, including older ones; `sources review show REVIEW_ID` reads one. Export and review its evidence before an operator decision. A technical failure does not prove a candidate false. Unsupported discovery completes for that source revision without rejecting the CVE; releases do not reset it. Revised input can be assessed again.
+      4. `quarantined` items were set aside by a check. Automatic release replay is once for an item given up by another build, subject to source-CVE checks. `sources replay SOURCE_ITEM_ID` deliberately retries and can incur model cost; do not replay just to clear this notice. When the source no longer lists an item, use `--kept-copy` before the IDs only after reviewing the retained copy.
 
-      Every command and its limits: [commands](https://github.com/CraftedSignal/threat-bot/blob/main/docs/commands.md).
+      Full commands, gates and recovery limits: [commands](https://github.com/CraftedSignal/threat-bot/blob/main/docs/commands.md).
     EOT
     mime_type = "text/markdown"
   }
