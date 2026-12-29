@@ -61,6 +61,100 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
+    def manual_reader_proposal(self, output):
+        command = ["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
+                   "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--digest", self.digest,
+                   "--output-directory", str(output)]
+        if "configuration" in json.loads((self.bundle / "candidate.json").read_text()):
+            command += ["--current-config", str(ROOT / "k8s/threat-bot/configmap.yaml")]
+        result = run_cli(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr",
+                "--config", str(self.config), "--manifest", str(output / "deployment.yaml"),
+                "--record", str(output / "release-prod.json")]
+
+    def test_manual_reader_upstream2_survives_hosted_cli_chain(self):
+        self.record.update(schema_version=2, reader_protocols=["manual-editorial-publication-v1"])
+        self.capture(configuration_revision="d" * 40)
+        candidate_path = self.bundle / "candidate.json"
+        candidate = json.loads(candidate_path.read_text())
+        self.assertEqual(candidate["schema_version"], 2)
+        self.assertEqual(candidate["upstream"], self.record)
+        self.assertEqual(candidate_path.read_bytes(), (json.dumps(candidate, indent=2, sort_keys=True) + "\n").encode())
+        self.assertEqual((self.bundle / "configmap.yaml").read_bytes(), self.config.read_bytes())
+        resolve = run_cli(["python3", str(SCRIPT), "resolve-ghcr", "--release-record",
+                           str(self.root / "release-record.json"), "--version", "v0.1.0",
+                           "--source-sha", self.revision], capture_output=True, text=True)
+        self.assertEqual(resolve.returncode, 0, resolve.stderr)
+        self.assertEqual(resolve.stdout, "ghcr_image=" + self.record["image"] + "\nimage_digest=" + self.digest + "\n")
+        checksum = hashlib.sha256((self.bundle / "checksums.sha256").read_bytes()).hexdigest()
+        verified = run_cli(["python3", str(SCRIPT), "verify", "--bundle", str(self.bundle),
+                            "--checksums-sha256", checksum, "--source-sha", self.revision,
+                            "--infrastructure-sha", "c" * 40, "--image-id", self.digest], capture_output=True, text=True)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        output = self.root / "manual-reader-proposal"
+        pin = self.manual_reader_proposal(output)
+        proposal_path = output / "release-prod.json"
+        proposal = json.loads(proposal_path.read_text())
+        self.assertEqual(proposal["schema_version"], 2)
+        self.assertEqual(proposal["upstream"], self.record)
+        self.assertEqual(proposal_path.read_bytes(), (json.dumps(proposal, indent=2, sort_keys=True) + "\n").encode())
+        expected = "image_digest=" + self.digest + "\ndigest_image=" + AR + "@" + self.digest + "\n"
+        for command in (pin, pin + ["--require-manual-reader"]):
+            result = run_cli(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
+        proposal["upstream"]["reader_protocols"] = ["unknown-reader"]
+        proposal_path.write_text(json.dumps(proposal))
+        self.assertNotEqual(run_cli(pin, capture_output=True).returncode, 0)
+
+    def test_manual_reader_schema1_claim_is_sanitized_and_never_grants_authority(self):
+        self.record["reader_protocols"] = ["manual-editorial-publication-v1"]
+        self.record["supports_manual_reader"] = True
+        self.capture()
+        candidate = json.loads((self.bundle / "candidate.json").read_text())
+        self.assertNotIn("reader_protocols", candidate["upstream"])
+        self.assertNotIn("supports_manual_reader", candidate["upstream"])
+        output = self.root / "historical-reader-claim"
+        pin = self.manual_reader_proposal(output)
+        self.assertEqual(run_cli(pin, capture_output=True).returncode, 0)
+        for forged in (False, True):
+            if forged:
+                path = output / "release-prod.json"
+                value = json.loads(path.read_text())
+                value["upstream"]["reader_protocols"] = ["manual-editorial-publication-v1"]
+                path.write_text(json.dumps(value))
+            result = run_cli(pin + ["--require-manual-reader"], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("manual reader", result.stderr.lower())
+
+    def test_manual_reader_new_declaration_rejects_malformed_unknown_and_boolean_claims(self):
+        valid = dict(self.record, schema_version=2, reader_protocols=["manual-editorial-publication-v1"])
+        cases = []
+        missing = dict(valid)
+        del missing["reader_protocols"]
+        cases.append(("missing", missing))
+        for value in (None, True, False, "manual-editorial-publication-v1", [],
+                      ["manual-editorial-publication-v1", "manual-editorial-publication-v1"],
+                      ["unknown-reader"], ["manual-editorial-publication-v1", "unknown-reader"], [True], [{}]):
+            cases.append(("protocols=" + repr(value), dict(valid, reader_protocols=value)))
+        for key in ("supports_manual_reader", "unexpected"):
+            cases.append((key, dict(valid, **{key: True})))
+        for version in (True, False, 2.0, "2", 0, 3, None):
+            cases.append(("schema=" + repr(version), dict(valid, schema_version=version)))
+        for index, (name, value) in enumerate(cases):
+            with self.subTest(case=name):
+                self.record = value
+                self.bundle = self.root / ("invalid-declaration-" + str(index))
+                record_path = self.root / "invalid-release.json"
+                record_path.write_text(json.dumps(value))
+                resolved = run_cli(["python3", str(SCRIPT), "resolve-ghcr", "--release-record", str(record_path),
+                                    "--version", "v0.1.0", "--source-sha", self.revision], capture_output=True, text=True)
+                self.assertNotEqual(resolved.returncode, 0, resolved.stdout)
+                self.capture(success=False)
+                self.assertFalse(self.bundle.exists())
+
     def test_docker_inspection_normalizes_the_exact_immutable_release_reference(self):
         raw = self.root / "docker-inspection.json"
         normalized = self.root / "inspection.json"
