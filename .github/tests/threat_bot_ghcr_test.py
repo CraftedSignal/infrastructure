@@ -455,5 +455,212 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertEqual("existing\n", output.read_text())
 
 
+
+class FloorReleaseEvolutionTest(unittest.TestCase):
+    """Independent CLI obligations: two owned images and exact reviewed binding/config bytes."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source = "a" * 40
+        self.digest = "sha256:" + "b" * 64
+        self.target = AR + "@" + self.digest
+        self.record = dict(schema_version=2, repository="CraftedSignal/threat-bot", version="v0.14.47",
+                           revision=self.source, image=GHCR + "@" + self.digest, image_digest=self.digest,
+                           platform="linux/amd64", workflow=".github/workflows/release.yml",
+                           reader_protocols=["manual-editorial-publication-v1"])
+        self.binding = dict(contract="manual-editorial-floor-instance-v1", expected_image=self.target,
+                            pvc_name="ti-bot-data", pvc_uid="22222222-2222-4222-8222-222222222222",
+                            database_path="/app/data/data.db")
+        self.config = self.root / "configmap.yaml"
+        self.upstream = self.root / "release-record.json"
+        self.inspection = self.root / "inspection.json"
+        self.bundle = self.root / "candidate"
+        self.manifest = self.root / "deployment.yaml"
+        self.single = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        old_image = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())["image"]
+        self.init = ("      initContainers:\n        - name: publication-reader-floor\n          image: " +
+                     old_image["repository"] + "@" + old_image["digest"] + "\n")
+        self.dual = self.single.replace("      containers:\n", self.init + "      containers:\n", 1)
+        self.manifest.write_text(self.dual)
+        self.calls = []
+        self.addCleanup(self.artifacts)
+        self.config.write_bytes(self.config_bytes())
+
+    def config_bytes(self, binding=None, style="|", tail="\n"):
+        raw = json.dumps(self.binding if binding is None else binding, sort_keys=True)
+        return ("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ti-bot-config\n  namespace: ti-bot\n"
+                "data:\n  config.yaml: |\n    reviewed: true\n  manual-publication-floor.json: " + style +
+                "\n    " + raw + tail).encode()
+
+    def artifacts(self):
+        destination = os.environ.get("THREAT_BOT_EVOLUTION_ARTIFACTS")
+        if destination:
+            output = Path(destination) / self._testMethodName
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "cli-transcript.json").write_text(json.dumps(self.calls, indent=2) + "\n")
+            for path in self.root.rglob("*"):
+                if path.is_file() and path.suffix in (".json", ".yaml"):
+                    target = output / path.relative_to(self.root)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(path.read_bytes())
+
+    def cli(self, *args, success=True, hosted_output=None):
+        argv = ["python3", str(SCRIPT), *map(str, args)]
+        environment = os.environ.copy()
+        environment.pop("GITHUB_OUTPUT", None)
+        if hosted_output is not None:
+            environment["GITHUB_OUTPUT"] = str(hosted_output)
+        result = subprocess.run(argv, env=environment, capture_output=True, text=True, timeout=15)
+        self.calls.append(dict(argv=argv, exit=result.returncode, stdout=result.stdout, stderr=result.stderr))
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def stage(self, success=True, optional=False):
+        self.upstream.write_text(json.dumps(self.record))
+        return self.cli("check-reader-floor-binding", "--release-record", self.upstream,
+                        "--version", "v0.14.47", "--source-sha", self.source, "--config", self.config,
+                        *(["--if-present"] if optional else []), success=success)
+
+    def capture(self, success=True):
+        self.upstream.write_text(json.dumps(self.record))
+        self.inspection.write_text(json.dumps(dict(Digest=self.digest, Architecture="amd64", Os="linux",
+            Labels={"org.opencontainers.image.source": "https://github.com/CraftedSignal/threat-bot",
+                    "org.opencontainers.image.revision": self.source,
+                    "org.opencontainers.image.version": "v0.14.47"})))
+        return self.cli("capture-ghcr", "--release-record", self.upstream, "--inspection", self.inspection,
+                        "--version", "v0.14.47", "--source-sha", self.source, "--config", self.config,
+                        "--bundle", self.bundle, "--infrastructure-sha", "c" * 40, "--run-id", "123",
+                        "--configuration-revision", "d" * 40, success=success)
+
+    def propose(self, name="proposal", success=True):
+        output = self.root / name
+        self.cli("propose", "--candidate", self.bundle / "candidate.json", "--config", self.config,
+                 "--current-config", ROOT / "k8s/threat-bot/configmap.yaml", "--manifest", self.manifest,
+                 "--record", ROOT / "k8s/threat-bot/release-prod.json", "--digest", self.digest,
+                 "--output-directory", output, success=success)
+        if not success:
+            self.assertFalse(output.exists())
+        return output
+
+    def pin(self, output, success=True, strict=False, hosted_output=None):
+        return self.cli("validate-pin", "--require-canonical", "--require-ghcr", "--manifest", output / "deployment.yaml",
+                        "--record", output / "release-prod.json", "--config", output / "configmap.yaml",
+                        *(["--require-reader-floor-layout"] if strict else []), success=success, hosted_output=hosted_output)
+
+    def test_floor_release_two_owned_images_advance_with_exact_configuration(self):
+        self.stage()
+        self.capture()
+        checksum = hashlib.sha256((self.bundle / "checksums.sha256").read_bytes()).hexdigest()
+        self.cli("verify", "--bundle", self.bundle, "--source-sha", self.source,
+                 "--infrastructure-sha", "c" * 40, "--image-id", self.digest, "--checksums-sha256", checksum)
+        for index, manifest in enumerate((self.dual, self.single.replace("      nodeSelector:\n", self.init + "      nodeSelector:\n", 1))):
+            self.manifest.write_text(manifest)
+            output = self.propose("proposal-" + str(index))
+            self.assertEqual((output / "configmap.yaml").read_bytes(), self.config.read_bytes())
+            parsed = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(output / "deployment.yaml")]))
+            pod = parsed["spec"]["template"]["spec"]
+            self.assertEqual([(x["name"], x["image"]) for x in pod["containers"]], [("ti-bot", self.target)])
+            self.assertEqual([(x["name"], x["image"]) for x in pod["initContainers"]], [("publication-reader-floor", self.target)])
+            proposed = json.loads((output / "release-prod.json").read_text())
+            self.assertEqual(proposed["upstream"], self.record)
+            self.assertEqual(proposed["configuration"]["revision"], "d" * 40)
+            self.assertEqual(parsed["metadata"]["annotations"]["threat-bot.craftedsignal.io/source-revision"], self.source)
+            self.assertEqual(parsed["spec"]["template"]["metadata"]["annotations"]["threat-bot.craftedsignal.io/config-sha256"], hashlib.sha256(self.config.read_bytes()).hexdigest())
+            self.assertEqual(self.pin(output).stdout, "image_digest=" + self.digest + "\ndigest_image=" + self.target + "\n")
+            self.pin(output, strict=True)
+            runner_output = self.root / ("runner-output-" + str(index))
+            prefix = "existing=preserved\n"
+            runner_output.write_text(prefix)
+            expected = "image_digest=" + self.digest + "\ndigest_image=" + self.target + "\n"
+            self.assertEqual(self.pin(output, strict=True, hosted_output=runner_output).stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
+            path = output / "deployment.yaml"
+            path.write_text(path.read_text().replace(self.target, AR + "@sha256:" + "e" * 64, 1))
+            self.pin(output, success=False)
+            self.assertEqual(self.pin(output, success=False, strict=True, hosted_output=runner_output).stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
+
+    def test_floor_release_optional_historical_import_and_transitional_binding(self):
+        self.config.write_text("apiVersion: v1\nkind: ConfigMap\ndata:\n  config.yaml: |\n    reviewed: true\n")
+        self.record.pop("reader_protocols")
+        self.record["schema_version"] = 1
+        self.stage(optional=True)
+        self.stage(success=False)
+        self.capture()
+        self.manifest.write_text(self.single)
+        output = self.propose()
+        self.pin(output)
+        result = self.pin(output, strict=True, success=False)
+        self.assertNotIn("unrecognized arguments", result.stderr)
+        self.record.update(schema_version=2, reader_protocols=["manual-editorial-publication-v1"])
+        self.config.write_bytes(self.config_bytes())
+        self.bundle = self.root / "transitional-candidate"
+        self.stage()
+        self.capture()
+        output = self.propose("transitional")
+        self.pin(output)
+        self.pin(output, strict=True, success=False)
+
+    def test_floor_release_stale_or_malformed_binding_refuses_before_capture(self):
+        cases = [dict(self.binding, expected_image=AR + "@sha256:" + "c" * 64),
+                 dict(self.binding, database_path="/wrong.db"), dict(self.binding, pvc_uid="00000000-0000-0000-0000-000000000000"),
+                 dict(self.binding, extra=True), dict(self.binding, pvc_name=True)]
+        for index, binding in enumerate(cases):
+            with self.subTest(binding=binding):
+                self.config.write_bytes(self.config_bytes(binding))
+                result = self.stage(success=False, optional=True)
+                if index == 0:
+                    self.assertIn("configuration_revision", result.stderr)
+                self.capture(success=False)
+                self.assertFalse(self.bundle.exists())
+        self.config.write_bytes(self.config_bytes().replace(b'"contract":', b'"contract": "manual-editorial-floor-instance-v1", "contract":', 1))
+        self.stage(success=False)
+        self.capture(success=False)
+        self.assertFalse(self.bundle.exists())
+
+    def test_floor_release_init_never_accepts_schema_one_claims_or_missing_binding(self):
+        self.record["schema_version"] = 1
+        self.stage(success=False)
+        self.capture(success=False)
+        self.config.write_text("reviewed historical configuration\n")
+        self.capture()
+        self.propose(success=False)
+
+    def test_floor_release_rejects_ambiguous_or_unowned_images(self):
+        self.capture()
+        image_line = next(line for line in self.init.splitlines(keepends=True) if "image:" in line)
+        cases = [self.dual.replace("name: publication-reader-floor", "name: other-reader", 1),
+                 self.dual.replace(image_line, image_line + image_line, 1),
+                 self.dual.replace(image_line, image_line.replace("@sha256:", ":latest # @sha256:"), 1),
+                 self.dual.replace("      containers:\n", self.init + "      containers:\n", 1),
+                 self.dual.replace("      nodeSelector:\n", "        - name: extra\n" + image_line + "      nodeSelector:\n", 1),
+                 self.dual.replace("metadata:\n", "metadata: &hidden\n", 1),
+                 self.dual.replace("metadata:\n", "metadata: !unsafe\n", 1),
+                 self.dual + "---\nkind: Deployment\n",
+                 self.dual.replace("  replicas: 1\n", "  replicas: 1\n  replicas: 1\n", 1)]
+        for index, manifest in enumerate(cases):
+            with self.subTest(case=index):
+                self.manifest.write_text(manifest)
+                self.propose("refused-" + str(index), success=False)
+
+    def test_floor_release_yaml_renderer_and_outer_bytes_remain_exact(self):
+        for index, (style, tail) in enumerate((("|", "\n"), ("|-", "\n"), ("|+", "\n\n"))):
+            for ending in ("lf", "crlf", "no-final-newline"):
+                raw = self.config_bytes(style=style, tail=tail)
+                if ending == "crlf": raw = raw.replace(b"\n", b"\r\n")
+                if ending == "no-final-newline": raw = raw.rstrip(b"\n")
+                self.config.write_bytes(raw)
+                expected = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.binread(ARGV[0]))['data']['manual-publication-floor.json'])", str(self.config)]))
+                self.assertEqual(json.loads(expected), self.binding)
+                self.stage()
+                self.bundle = self.root / ("literal-" + str(index) + "-" + ending)
+                self.capture()
+                output = self.propose("literal-proposal-" + str(index) + "-" + ending)
+                self.assertEqual((output / "configmap.yaml").read_bytes(), raw)
+                actual = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.binread(ARGV[0]))['data']['manual-publication-floor.json'])", str(output / "configmap.yaml")]))
+                self.assertEqual(actual, expected)
+                self.pin(output, strict=True)
+
 if __name__ == "__main__":
     unittest.main()
