@@ -90,9 +90,7 @@ def collect(args):
             get("pvc-after.json", "pvc", binding["pvc_name"])
             pods = fetch("pods.json", ["get", "--raw", RAW_PODS])
             # Keep the actual complete PodList bytes. Select no pod from an old/new overlap.
-            floor.require(pods["apiVersion"] == "v1" and pods["kind"] == "PodList" and
-                          type(pods["items"]) is list and len(pods["items"]) == 1)
-            meta = floor.metadata(pods["items"][0], "Pod", uid=True)
+            _, meta = floor.complete_pod_list(pods)
             owners = meta["ownerReferences"]
             floor.require(type(owners) is list and len(owners) == 1)
             owner = owners[0]
