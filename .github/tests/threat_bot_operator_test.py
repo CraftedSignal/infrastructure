@@ -240,10 +240,27 @@ class OperatorReleaseTest(unittest.TestCase):
                 "--digest", upstream["image_digest"], "--output-directory", str(output)], capture_output=True, text=True, env=env)
             self.assertEqual(proposed.returncode, 0, proposed.stderr)
             self.assertEqual(json.loads((output / "release-prod.json").read_text())["schema_version"], 3)
-            checked = subprocess.run(["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr", "--require-reader-floor-layout",
-                "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json"), "--config", str(config)],
-                capture_output=True, text=True, env=env)
+            check = ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr", "--require-reader-floor-layout",
+                "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json"), "--config", str(config)]
+            checked = subprocess.run(check, capture_output=True, text=True, env=env)
             self.assertEqual(checked.returncode, 0, checked.stderr)
+            expected = "image_digest=" + upstream["image_digest"] + "\ndigest_image=" + image + "\n"
+            self.assertEqual(checked.stdout, expected)
+            runner_output = root / "floor-runner-output"
+            prefix = "existing=preserved\n"
+            runner_output.write_text(prefix)
+            hosted_env = dict(env, GITHUB_OUTPUT=str(runner_output))
+            checked = subprocess.run(check, capture_output=True, text=True, env=hosted_env)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertEqual(checked.stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
+            manifest = output / "deployment.yaml"
+            manifest.write_text(manifest.read_text().replace(image, release.IMAGE + "@sha256:" + "e" * 64, 1))
+            for environment in (env, hosted_env):
+                checked = subprocess.run(check, capture_output=True, text=True, env=environment)
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertEqual(checked.stdout, "")
+                self.assertEqual(runner_output.read_text(), prefix + expected)
 
     def test_operator_capture_projects_upstream_without_disclosing_extra_fields(self):
         with tempfile.TemporaryDirectory() as directory:

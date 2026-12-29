@@ -505,9 +505,13 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(path.read_bytes())
 
-    def cli(self, *args, success=True):
+    def cli(self, *args, success=True, hosted_output=None):
         argv = ["python3", str(SCRIPT), *map(str, args)]
-        result = run_cli(argv, capture_output=True, text=True, timeout=15)
+        environment = os.environ.copy()
+        environment.pop("GITHUB_OUTPUT", None)
+        if hosted_output is not None:
+            environment["GITHUB_OUTPUT"] = str(hosted_output)
+        result = subprocess.run(argv, env=environment, capture_output=True, text=True, timeout=15)
         self.calls.append(dict(argv=argv, exit=result.returncode, stdout=result.stdout, stderr=result.stderr))
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
@@ -539,10 +543,10 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
             self.assertFalse(output.exists())
         return output
 
-    def pin(self, output, success=True, strict=False):
+    def pin(self, output, success=True, strict=False, hosted_output=None):
         return self.cli("validate-pin", "--require-canonical", "--require-ghcr", "--manifest", output / "deployment.yaml",
                         "--record", output / "release-prod.json", "--config", output / "configmap.yaml",
-                        *(["--require-reader-floor-layout"] if strict else []), success=success)
+                        *(["--require-reader-floor-layout"] if strict else []), success=success, hosted_output=hosted_output)
 
     def test_floor_release_two_owned_images_advance_with_exact_configuration(self):
         self.stage()
@@ -565,9 +569,17 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
             self.assertEqual(parsed["spec"]["template"]["metadata"]["annotations"]["threat-bot.craftedsignal.io/config-sha256"], hashlib.sha256(self.config.read_bytes()).hexdigest())
             self.assertEqual(self.pin(output).stdout, "image_digest=" + self.digest + "\ndigest_image=" + self.target + "\n")
             self.pin(output, strict=True)
+            runner_output = self.root / ("runner-output-" + str(index))
+            prefix = "existing=preserved\n"
+            runner_output.write_text(prefix)
+            expected = "image_digest=" + self.digest + "\ndigest_image=" + self.target + "\n"
+            self.assertEqual(self.pin(output, strict=True, hosted_output=runner_output).stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
             path = output / "deployment.yaml"
             path.write_text(path.read_text().replace(self.target, AR + "@sha256:" + "e" * 64, 1))
             self.pin(output, success=False)
+            self.assertEqual(self.pin(output, success=False, strict=True, hosted_output=runner_output).stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
 
     def test_floor_release_optional_historical_import_and_transitional_binding(self):
         self.config.write_text("apiVersion: v1\nkind: ConfigMap\ndata:\n  config.yaml: |\n    reviewed: true\n")
