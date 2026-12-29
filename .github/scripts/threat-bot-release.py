@@ -30,6 +30,12 @@ HASH = re.compile(r"[0-9a-f]{64}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 TOOLCHAIN = "go1.27.4"
 GHCR_SCHEMAS = (2, 3)
+UPSTREAM_READER_SCHEMA = 2
+MANUAL_READER_PROTOCOL = "manual-editorial-publication-v1"
+READER_PROTOCOLS_FIELD = "reader_protocols"
+UPSTREAM_IDENTITY_FIELDS = (
+    "schema_version", "repository", "version", "revision", "image", "image_digest", "platform", "workflow",
+)
 OPERATOR_TRIVY_VERSION = "0.76.2"
 OPERATOR_EVIDENCE = (
     "release-record.json", "image-digest.txt", "release-record-attestation.json",
@@ -173,6 +179,7 @@ def check_context(args):
 
 
 def validate(candidate):
+    require(type(candidate["schema_version"]) is int, "candidate schema must be an integer")
     if candidate["schema_version"] in GHCR_SCHEMAS:
         validate_ghcr(candidate)
         return
@@ -223,7 +230,14 @@ def validate_ghcr(candidate):
 
 
 def validate_upstream(upstream, version, source_sha):
-    require(upstream["schema_version"] == 1 and upstream["repository"] == REPOSITORY, "unexpected upstream repository or schema")
+    schema = upstream["schema_version"]
+    require(type(schema) is int and schema in (1, UPSTREAM_READER_SCHEMA) and upstream["repository"] == REPOSITORY,
+            "unexpected upstream repository or schema")
+    if schema == UPSTREAM_READER_SCHEMA:
+        require(set(upstream) == set(UPSTREAM_IDENTITY_FIELDS) | {READER_PROTOCOLS_FIELD},
+                "unexpected upstream reader declaration fields")
+        require(upstream[READER_PROTOCOLS_FIELD] == [MANUAL_READER_PROTOCOL],
+                "unsupported upstream manual reader protocols")
     require(VERSION.fullmatch(upstream["version"]), "release must use a stable vMAJOR.MINOR.PATCH version")
     require(upstream["version"] == version, "requested release version differs")
     require(SHA.fullmatch(source_sha) and upstream["revision"] == source_sha, "release and source revision differ")
@@ -234,7 +248,9 @@ def validate_upstream(upstream, version, source_sha):
 
 # Only validated public identity fields belong in a downloadable candidate.
 def public_upstream_record(upstream):
-    fields = ("schema_version", "repository", "version", "revision", "image", "image_digest", "platform", "workflow")
+    fields = UPSTREAM_IDENTITY_FIELDS
+    if upstream["schema_version"] == UPSTREAM_READER_SCHEMA:
+        fields += (READER_PROTOCOLS_FIELD,)
     return {name: upstream[name] for name in fields}
 
 
@@ -280,6 +296,7 @@ def capture_ghcr(args):
     command validates their release contract; it does not replace verification.
     """
     upstream = json.loads(args.release_record.read_text())
+    validate_upstream(upstream, args.version, args.source_sha)
     inspected = json.loads(args.inspection.read_text())
     candidate = {
         "schema_version": 2,
@@ -564,7 +581,7 @@ def validate_pin(args):
     """Resolve the committed tuple with no environment override or registry lookup."""
     manifest = args.manifest.read_text()
     record = json.loads(args.record.read_text())
-    require(record["schema_version"] in (1, 2, 3), "unsupported release record schema")
+    require(type(record["schema_version"]) is int and record["schema_version"] in (1, 2, 3), "unsupported release record schema")
     require(not args.require_ghcr or record["schema_version"] in GHCR_SCHEMAS,
             "deployment requires a reviewed GHCR release import")
     source, image = record["source"], record["image"]
@@ -601,6 +618,11 @@ def validate_pin(args):
                 "manifest and release record source annotation differ")
     require(re.findall(r"^[ \t]*# Source: (.*)$", manifest, re.M) == [source["repository"] + "@" + source["sha"] + ". Digest-pinned release."],
             "manifest and release record source comment differ")
+    if args.require_manual_reader:
+        require(record["schema_version"] in GHCR_SCHEMAS and record["status"] == "desired-manifest" and
+                record["upstream"]["schema_version"] == UPSTREAM_READER_SCHEMA and
+                record["upstream"][READER_PROTOCOLS_FIELD] == [MANUAL_READER_PROTOCOL],
+                "deployment requires an attested manual reader protocol declaration")
     output = "image_digest=" + image["digest"] + "\ndigest_image=" + digest_image + "\n"
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
@@ -663,6 +685,8 @@ def main():
                              help="reject historical bootstrap intent before any deployment authentication")
             sub.add_argument("--require-ghcr", action="store_true",
                              help="require an attested GHCR release imported with an unchanged digest")
+            sub.add_argument("--require-manual-reader", action="store_true",
+                             help="require the attested manual editorial publication reader protocol")
         if command == "propose":
             sub.add_argument("--candidate", type=Path, required=True)
             sub.add_argument("--output-directory", type=Path, required=True)

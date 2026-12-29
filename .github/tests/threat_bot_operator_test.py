@@ -141,6 +141,62 @@ class OperatorReleaseTest(unittest.TestCase):
                 "--preparation-sha256", hashlib.sha256((evidence / "source-proof.json").read_bytes()).hexdigest()]
         return args, environment, repo, evidence, principal, bundle, revision
 
+    def test_manual_reader_upstream2_survives_operator_capture_proposal_and_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, env, repo, evidence, _principal, bundle, _revision = self.capture_fixture(root)
+            env.pop("GITHUB_OUTPUT", None)
+            path = evidence / "release-record.json"
+            upstream = json.loads(path.read_text())
+            upstream.update(schema_version=2, reader_protocols=["manual-editorial-publication-v1"])
+            path.write_text(json.dumps(upstream))
+            proof_path = evidence / "source-proof.json"
+            proof = json.loads(proof_path.read_text())
+            proof["reports"]["release-record.json"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            proof_path.write_text(json.dumps(proof))
+            args[-1] = hashlib.sha256(proof_path.read_bytes()).hexdigest()
+            result = subprocess.run(args, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            candidate_path = bundle / "candidate.json"
+            candidate = json.loads(candidate_path.read_text())
+            self.assertEqual(candidate["schema_version"], 3)
+            self.assertEqual(candidate["upstream"], upstream)
+            self.assertEqual(candidate_path.read_bytes(), release.json_bytes(candidate))
+            output = root / "proposal"
+            result = subprocess.run(["python3", str(SCRIPT), "propose", "--candidate", str(candidate_path),
+                                     "--config", str(repo / "config.yaml"),
+                                     "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                                     "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                                     "--output-directory", str(output), "--digest", upstream["image_digest"]],
+                                    capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            proposal = json.loads((output / "release-prod.json").read_text())
+            self.assertEqual(proposal["schema_version"], 3)
+            self.assertEqual(proposal["upstream"], upstream)
+            check = ["python3", str(SCRIPT), "validate-pin", "--require-ghcr", "--require-canonical",
+                     "--require-manual-reader", "--config", str(repo / "config.yaml"),
+                     "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json")]
+            expected = "image_digest=" + upstream["image_digest"] + "\ndigest_image=" + release.IMAGE + "@" + upstream["image_digest"] + "\n"
+            result = subprocess.run(check, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
+            runner_output = root / "runner-output"
+            prefix = "existing=preserved\n"
+            runner_output.write_text(prefix)
+            hosted_env = dict(env, GITHUB_OUTPUT=str(runner_output))
+            result = subprocess.run(check, capture_output=True, text=True, env=hosted_env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(runner_output.read_text(), prefix + expected)
+            proposal["upstream"]["reader_protocols"] = ["unsupported-reader"]
+            (output / "release-prod.json").write_text(json.dumps(proposal))
+            for output_env in (env, hosted_env):
+                result = subprocess.run(check, capture_output=True, text=True, env=output_env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("manual reader", result.stderr)
+                self.assertEqual(runner_output.read_text(), prefix + expected)
+
     def test_operator_capture_projects_upstream_without_disclosing_extra_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             args, env, _repo, evidence, _principal, bundle, _revision = self.capture_fixture(Path(directory))
