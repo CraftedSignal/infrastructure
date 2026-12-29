@@ -188,6 +188,19 @@ def controller(meta, kind, name, uid):
             owner["apiVersion"] == "apps/v1")
 
 
+def decode_binding(raw, expected_image):
+    """Decode the single authoritative five-key instance binding without I/O."""
+    value = decode(raw, MAX_BINDING)
+    require(set(value) == {"contract", "expected_image", "pvc_name", "pvc_uid", "database_path"})
+    require(all(isinstance(x, str) and x and "\0" not in x for x in value.values()))
+    require(value["contract"] == BINDING_CONTRACT and len(expected_image.encode()) <= 512)
+    if value["expected_image"] != expected_image:
+        raise ValueError("manual publication floor expected_image differs from released target; provide a reviewed matching configuration_revision")
+    require(value["database_path"] == DATABASE and len(value["pvc_name"].encode()) <= 253)
+    identity(value["pvc_uid"])
+    return value
+
+
 def verify(args):
     # This path is fixed in the trusted checkout; no candidate-provided module is imported.
     module = importlib.util.spec_from_file_location("trusted_release", Path(__file__).resolve().parents[2] / ".github/scripts/threat-bot-release.py")
@@ -202,11 +215,7 @@ def verify(args):
     require(record["image"] == {"repository": release.IMAGE, "digest": upstream["image_digest"]} and
             args.expected_image == release.IMAGE + "@" + upstream["image_digest"])
     binding, raw = read(args.binding, MAX_BINDING)
-    require(set(binding) == {"contract", "expected_image", "pvc_name", "pvc_uid", "database_path"})
-    require(all(isinstance(x, str) and x and "\0" not in x for x in binding.values()))
-    require(binding["contract"] == BINDING_CONTRACT and binding["expected_image"] == args.expected_image and len(args.expected_image.encode()) <= 512)
-    require(binding["database_path"] == DATABASE and len(binding["pvc_name"].encode()) <= 253)
-    identity(binding["pvc_uid"])
+    binding = decode_binding(raw, args.expected_image)
     args.binding_sha = sha(raw)
     pvc, _ = read(args.pvc)
     pvc_meta = metadata(pvc, "PersistentVolumeClaim", binding["pvc_name"], True)

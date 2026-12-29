@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Validate a sealed candidate and prepare a non-mutating paired manifest/record proposal.
 
-Standard library only. Never imports candidate code, extracts image archives,
+Python standard library plus the workflow's existing Ruby/Psych YAML runtime.
+YAML input is bounded to 64KiB and a 10-second fixed-parser timeout. Never imports
+candidate code, extracts image archives,
 contacts a registry, or executes the application in a privileged job.
 """
 import argparse
@@ -11,6 +13,7 @@ import difflib
 from datetime import datetime
 import hashlib
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -316,6 +319,8 @@ def capture_ghcr(args):
     labels = inspected["Labels"]
     for key, value in (("source", "https://github.com/" + REPOSITORY), ("revision", args.source_sha), ("version", args.version)):
         require(labels["org.opencontainers.image." + key] == value, "OCI label differs from release: " + key)
+    if candidate["schema_version"] in GHCR_SCHEMAS:
+        configuration_floor_binding(args.config, candidate, IMAGE + "@" + candidate["upstream"]["image_digest"])
     require(not args.bundle.exists(), "candidate destination already exists")
     args.bundle.mkdir(parents=True)
     (args.bundle / "candidate.json").write_bytes(json_bytes(candidate))
@@ -417,6 +422,8 @@ def capture_ghcr_operator(args):
         "config_sha256": digest(args.config),
     }
     validate(candidate)
+    if candidate["schema_version"] in GHCR_SCHEMAS:
+        configuration_floor_binding(args.config, candidate, IMAGE + "@" + candidate["upstream"]["image_digest"])
     require(not args.bundle.exists(), "candidate destination already exists")
     args.bundle.mkdir(parents=True)
     (args.bundle / "candidate.json").write_bytes(json_bytes(candidate))
@@ -462,6 +469,7 @@ def verify(args):
     validate(candidate)
     if "configuration" in candidate:
         require(digest(args.bundle / "configmap.yaml") == candidate["config_sha256"], "sealed configuration differs from validated candidate")
+        configuration_floor_binding(args.bundle / "configmap.yaml", candidate, IMAGE + "@" + candidate["upstream"]["image_digest"])
     require(candidate["source"]["sha"] == args.source_sha, "candidate source mismatch")
     if candidate["schema_version"] in GHCR_SCHEMAS:
         require(candidate["validator"]["sha"] == args.infrastructure_sha, "candidate validator mismatch")
@@ -470,6 +478,144 @@ def verify(args):
         require(candidate["builder"]["sha"] == args.infrastructure_sha, "candidate builder mismatch")
         require(candidate["docker"]["image_id"] == args.image_id, "candidate image mismatch")
     print("Candidate artifact and provenance verified")
+
+
+
+# Fixed trusted Ruby/Psych code; never evaluate candidate code or permit YAML classes/aliases.
+YAML_STRUCTURE = r'''
+require "yaml"
+require "json"
+raw = STDIN.read
+stream = Psych.parse_stream(raw)
+raise "one YAML document required" unless stream.children.length == 1 && stream.children[0].children.length == 1
+images = []
+walk = lambda do |node, path|
+  raise "YAML aliases/tags/anchors unsupported" if node.is_a?(Psych::Nodes::Alias) || node.tag || (node.respond_to?(:anchor) && node.anchor)
+  case node
+  when Psych::Nodes::Mapping
+    keys = {}
+    node.children.each_slice(2) do |key, value|
+      raise "unambiguous scalar keys required" unless key.is_a?(Psych::Nodes::Scalar) && !key.tag && !key.anchor && key.value != "<<" && !keys.key?(key.value)
+      keys[key.value] = true
+      child_path = path + [key.value]
+      images << [child_path, value.start_line, value.end_line] if key.value == "image"
+      walk.call(value, child_path)
+    end
+  when Psych::Nodes::Sequence
+    node.children.each_with_index { |child, index| walk.call(child, path + [index]) }
+  when Psych::Nodes::Scalar
+  else
+    raise "unsupported YAML node"
+  end
+end
+walk.call(stream.children[0].children[0], [])
+value = YAML.safe_load(raw)
+plain = lambda do |item|
+  if item.is_a?(Hash)
+    raise "string mapping keys required" unless item.keys.all? { |key| key.is_a?(String) }
+    item.each_value { |child| plain.call(child) }
+  elsif item.is_a?(Array)
+    item.each { |child| plain.call(child) }
+  end
+end
+plain.call(value)
+puts JSON.generate([value, images])
+'''
+MAIN_CONTAINER = "ti-bot"
+FLOOR_CONTAINER = "publication-reader-floor"
+YAML_TIMEOUT_SECONDS = 10
+
+
+def yaml_file_bytes(path):
+    require(path.is_file() and not path.is_symlink(), "YAML input must be a regular file")
+    with path.open("rb") as source:
+        raw = source.read(MAX_CONFIGURATION_BYTES + 1)
+    require(0 < len(raw) <= MAX_CONFIGURATION_BYTES, "YAML input exceeds its bounded size")
+    return raw
+
+
+def yaml_structure(raw):
+    """Use the workflow's Ruby/Psych runtime, bounded and without candidate classes."""
+    require(0 < len(raw) <= MAX_CONFIGURATION_BYTES, "YAML input exceeds its bounded size")
+    try:
+        output = subprocess.check_output(["ruby", "-e", YAML_STRUCTURE], input=raw,
+                                         stderr=subprocess.PIPE, timeout=YAML_TIMEOUT_SECONDS)
+        return json.loads(output)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise ValueError("Invalid or ambiguous YAML; Ruby with Psych is required (bounded 10-second parser)") from None
+
+
+def managed_image_slots(manifest):
+    """Identify only reviewed application/floor owners and their plain image-value spans."""
+    deployment, images = yaml_structure(manifest.encode("utf-8"))
+    require(type(deployment) is dict and deployment.get("apiVersion") == "apps/v1" and
+            deployment.get("kind") == "Deployment", "expected one Deployment")
+    pod = deployment["spec"]["template"]["spec"]
+    require(type(pod) is dict, "expected a pod specification mapping")
+    main = pod["containers"]
+    require(type(main) is list and len(main) == 1 and type(main[0]) is dict and
+            main[0].get("name") == MAIN_CONTAINER, "expected only the named application container")
+    owners = [(MAIN_CONTAINER, ("spec", "template", "spec", "containers", 0, "image"), main[0])]
+    if "initContainers" in pod:
+        init = pod["initContainers"]
+        require(type(init) is list and len(init) == 1 and type(init[0]) is dict and
+                init[0].get("name") == FLOOR_CONTAINER, "expected only the named publication reader floor init")
+        owners.append((FLOOR_CONTAINER, ("spec", "template", "spec", "initContainers", 0, "image"), init[0]))
+    require(not pod.get("ephemeralContainers"), "unexpected ephemeral image owner")
+    locations = {tuple(path): (start, end) for path, start, end in images}
+    require(len(images) == len(owners) and set(locations) == {path for _, path, _ in owners},
+            "unexpected or missing image owner")
+    lines = manifest.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    slots = []
+    for name, path, container in owners:
+        start, end = locations[path]
+        require(start == end, "managed image requires the reviewed single-line layout")
+        match = re.fullmatch(r"          image: (europe-west1-docker\.pkg\.dev/craftedsignal-shared/craftedsignal/(?:ti-bot|threat-bot)@sha256:[0-9a-f]{64})(?:\n)?", lines[start])
+        require(match is not None and container.get("image") == match[1], "managed image requires a plain immutable canonical reference")
+        slots.append((name, match[1], offsets[start] + match.start(1), offsets[start] + match.end(1)))
+    require(len({image for _, image, _, _ in slots}) == 1, "application and floor images must agree")
+    return slots
+
+
+def require_manual_reader(candidate):
+    require(candidate["schema_version"] in GHCR_SCHEMAS and
+            candidate["upstream"]["schema_version"] == UPSTREAM_READER_SCHEMA and
+            candidate["upstream"][READER_PROTOCOLS_FIELD] == [MANUAL_READER_PROTOCOL],
+            "deployment requires an attested manual reader protocol declaration")
+
+
+def configuration_floor_binding(config, candidate, expected_image, required=False):
+    """Validate decoded ConfigMap data without changing any staged Git-file byte."""
+    value, _ = yaml_structure(yaml_file_bytes(config))
+    data = value.get("data", {}) if type(value) is dict else {}
+    present = type(data) is dict and "manual-publication-floor.json" in data
+    require(present or not required, "reader floor layout requires the reviewed ConfigMap binding")
+    if not present:
+        return None
+    require_manual_reader(candidate)
+    metadata = value.get("metadata")
+    require(value.get("apiVersion") == "v1" and value.get("kind") == "ConfigMap" and type(metadata) is dict and
+            metadata.get("name") == "ti-bot-config" and metadata.get("namespace") == "ti-bot" and not value.get("binaryData") and
+            all(type(key) is str and type(item) is str for key, item in data.items()),
+            "invalid reader floor ConfigMap")
+    # Fixed trusted checkout path; the helper remains the sole five-key schema owner.
+    spec = importlib.util.spec_from_file_location("trusted_reader_floor", Path(__file__).resolve().parents[2] /
+                                                   "tools/threat-bot-recovery/reader_floor.py")
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    return helper.decode_binding(data[helper.BINDING_KEY].encode("utf-8"), expected_image)
+
+
+def check_reader_floor_binding(args):
+    upstream = json.loads(args.release_record.read_text())
+    validate_upstream(upstream, args.version, args.source_sha)
+    candidate = {"schema_version": 2, "upstream": upstream}
+    binding = configuration_floor_binding(args.config, candidate, IMAGE + "@" + upstream["image_digest"],
+                                         required=not args.if_present)
+    print("Reader floor binding verified" if binding is not None else "No reader floor binding declared (historical import only)")
 
 
 def pod_label_block(manifest):
@@ -526,7 +672,7 @@ def proposed_files(args):
     if candidate["schema_version"] in GHCR_SCHEMAS:
         require(args.digest == candidate["upstream"]["image_digest"], "mirror must preserve upstream digest")
     require(digest(args.config) == candidate["config_sha256"], "configuration changed after candidate validation")
-    manifest = args.manifest.read_text()
+    manifest = yaml_file_bytes(args.manifest).decode("utf-8")
     source = candidate["source"]
     block = pod_label_block(manifest)
     labels, count = re.subn(r"^        app\.kubernetes\.io/version:[^\n]*\n",
@@ -540,10 +686,11 @@ def proposed_files(args):
         pattern = r"^(    threat-bot\.craftedsignal\.io/" + key + r": ).+$"
         manifest, count = re.subn(pattern, lambda match: match[1] + '"' + value + '"', manifest, flags=re.M)
         require(count == 1, "expected exactly one source annotation: " + key)
-    require(len(re.findall(r"^\s*image:.*$", manifest, re.M)) == 1, "expected exactly one image")
-    manifest, count = re.subn(r"^(          image: )europe-west1-docker\.pkg\.dev/craftedsignal-shared/craftedsignal/(?:ti-bot|threat-bot)@sha256:[0-9a-f]{64}$",
-                              lambda match: match[1] + IMAGE + "@" + args.digest, manifest, flags=re.M)
-    require(count == 1, "expected one existing digest-pinned workload image")
+    slots = managed_image_slots(manifest)
+    target_image = IMAGE + "@" + args.digest
+    configuration_floor_binding(args.config, candidate, target_image, required=len(slots) == 2)
+    for _, _, start, end in sorted(slots, key=lambda slot: slot[2], reverse=True):
+        manifest = manifest[:start] + target_image + manifest[end:]
     manifest, count = re.subn(r"^          # Source: .+$", "          # Source: " + source["repository"] + "@" + source["sha"] + ". Digest-pinned release.", manifest, flags=re.M)
     require(count == 1, "expected one source provenance comment")
     record = dict(candidate)
@@ -558,28 +705,31 @@ def propose(args):
     """Write a review artifact only; never change the committed deployment inputs."""
     manifest, record = proposed_files(args)
     require(not args.output_directory.exists(), "proposal destination already exists")
-    changes = [(args.manifest, "deployment.yaml", manifest), (args.record, "release-prod.json", record)]
+    changes = [(args.manifest, "deployment.yaml", manifest.encode("utf-8")),
+               (args.record, "release-prod.json", record.encode("utf-8"))]
     candidate = json.loads(args.candidate.read_text())
     current_config = getattr(args, "current_config", None)
     if "configuration" in candidate:
         require(current_config is not None, "sealed configuration must be included with its pin proposal")
-        changes.append((current_config, "configmap.yaml", args.config.read_text()))
+        changes.append((current_config, "configmap.yaml", args.config.read_bytes()))
     else:
         require(current_config is None, "configuration proposal requires a sealed configuration source")
     patch = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
                     for path, name, content in changes
-                    for line in difflib.unified_diff(path.read_text().splitlines(keepends=True), content.splitlines(keepends=True),
+                    for line in difflib.unified_diff(path.read_bytes().decode("utf-8").splitlines(keepends=True), content.decode("utf-8").splitlines(keepends=True),
                         fromfile="a/k8s/threat-bot/" + name, tofile="b/k8s/threat-bot/" + name))
     args.output_directory.mkdir(parents=True)
     for _, name, content in changes:
-        (args.output_directory / name).write_text(content)
+        (args.output_directory / name).write_bytes(content)
+    if "configuration" in candidate:
+        require(digest(args.output_directory / "configmap.yaml") == candidate["config_sha256"], "proposed configuration bytes differ from sealed input")
     (args.output_directory / "threat-bot-release.patch").write_text(patch)
     print("Prepared a paired manifest, release record and any sealed configuration. Review and merge all proposed paths before a separate deployment.")
 
 
 def validate_pin(args):
     """Resolve the committed tuple with no environment override or registry lookup."""
-    manifest = args.manifest.read_text()
+    manifest = yaml_file_bytes(args.manifest).decode("utf-8")
     record = json.loads(args.record.read_text())
     require(type(record["schema_version"]) is int and record["schema_version"] in (1, 2, 3), "unsupported release record schema")
     require(not args.require_ghcr or record["schema_version"] in GHCR_SCHEMAS,
@@ -612,17 +762,19 @@ def validate_pin(args):
         require(checksum == '"' + record["config_sha256"] + '"',
                 "pod configuration checksum differs from validated candidate")
     digest_image = image["repository"] + "@" + image["digest"]
-    require(re.findall(r"^[ \t]*image:[ \t]*(.*)$", manifest, re.M) == [digest_image], "manifest and release record image differ")
+    slots = managed_image_slots(manifest)
+    require(all(image == digest_image for _, image, _, _ in slots), "manifest and release record image differ")
+    floor_required = len(slots) == 2 or args.require_reader_floor_layout
+    require(not args.require_reader_floor_layout or len(slots) == 2, "production reader floor layout requires both named image owners")
+    configuration_floor_binding(args.config, record, digest_image, required=floor_required)
     for key, value in (("source-repository", source["repository"]), ("source-revision", source["sha"])):
         require(re.findall(r"^[ \t]*threat-bot\.craftedsignal\.io/" + key + r': "([^"\n]+)"$', manifest, re.M) == [value],
                 "manifest and release record source annotation differ")
     require(re.findall(r"^[ \t]*# Source: (.*)$", manifest, re.M) == [source["repository"] + "@" + source["sha"] + ". Digest-pinned release."],
             "manifest and release record source comment differ")
     if args.require_manual_reader:
-        require(record["schema_version"] in GHCR_SCHEMAS and record["status"] == "desired-manifest" and
-                record["upstream"]["schema_version"] == UPSTREAM_READER_SCHEMA and
-                record["upstream"][READER_PROTOCOLS_FIELD] == [MANUAL_READER_PROTOCOL],
-                "deployment requires an attested manual reader protocol declaration")
+        require(record["status"] == "desired-manifest", "deployment requires reviewed release intent")
+        require_manual_reader(record)
     output = "image_digest=" + image["digest"] + "\ndigest_image=" + digest_image + "\n"
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
@@ -633,8 +785,8 @@ def validate_pin(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("export", "check-context", "capture", "stage-configuration", "resolve-ghcr", "normalize-docker-inspection", "capture-ghcr", "capture-ghcr-operator", "verify", "propose", "validate-pin"):
-        sub = commands.add_parser(command)
+    for command in ("export", "check-context", "capture", "stage-configuration", "resolve-ghcr", "normalize-docker-inspection", "capture-ghcr", "capture-ghcr-operator", "verify", "propose", "validate-pin", "check-reader-floor-binding"):
+        sub = commands.add_parser(command, description=__doc__)
         sub.set_defaults(function=globals()[command.replace("-", "_")])
         if command == "stage-configuration":
             sub.add_argument("--configuration-revision", default="")
@@ -667,20 +819,23 @@ def main():
             sub.add_argument("--source-sha", required=True)
             sub.add_argument("--evidence-directory", type=Path, required=True)
             sub.add_argument("--preparation-sha256", required=True)
-        if command in ("capture-ghcr", "capture-ghcr-operator", "resolve-ghcr"):
+        if command in ("capture-ghcr", "capture-ghcr-operator", "resolve-ghcr", "check-reader-floor-binding"):
             sub.add_argument("--version", required=True)
-        if command in ("capture-ghcr", "resolve-ghcr"):
+        if command in ("capture-ghcr", "resolve-ghcr", "check-reader-floor-binding"):
             sub.add_argument("--release-record", type=Path, required=True)
-        if command == "resolve-ghcr":
+        if command in ("resolve-ghcr", "check-reader-floor-binding"):
             sub.add_argument("--source-sha", required=True)
         if command == "verify":
             sub.add_argument("--checksums-sha256", required=True)
-        if command in ("capture", "capture-ghcr", "capture-ghcr-operator", "propose", "validate-pin"):
+        if command in ("capture", "capture-ghcr", "capture-ghcr-operator", "propose", "validate-pin", "check-reader-floor-binding"):
             sub.add_argument("--config", type=Path, required=True)
         if command in ("propose", "validate-pin"):
             for name in ("manifest", "record"):
                 sub.add_argument("--" + name, type=Path, required=True)
+        if command == "check-reader-floor-binding":
+            sub.add_argument("--if-present", action="store_true", help="allow an absent binding for inert historical import only")
         if command == "validate-pin":
+            sub.add_argument("--require-reader-floor-layout", action="store_true", help="require both named image owners, attested reader support and the matching ConfigMap binding")
             sub.add_argument("--require-canonical", action="store_true",
                              help="reject historical bootstrap intent before any deployment authentication")
             sub.add_argument("--require-ghcr", action="store_true",

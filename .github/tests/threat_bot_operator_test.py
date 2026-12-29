@@ -104,6 +104,9 @@ class OperatorReleaseTest(unittest.TestCase):
         script = repo / ".github/scripts/threat-bot-release.py"
         script.parent.mkdir(parents=True)
         script.write_bytes(SCRIPT.read_bytes())
+        helper = repo / "tools/threat-bot-recovery/reader_floor.py"
+        helper.parent.mkdir(parents=True)
+        helper.write_bytes((ROOT / "tools/threat-bot-recovery/reader_floor.py").read_bytes())
         config = repo / "config.yaml"
         config.write_text("reviewed config\n")
         for command in (["git", "init", "-q", str(repo)], ["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/CraftedSignal/infrastructure.git"],
@@ -196,6 +199,51 @@ class OperatorReleaseTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn("manual reader", result.stderr)
                 self.assertEqual(runner_output.read_text(), prefix + expected)
+
+    def test_floor_release_operator_capture_proposal_and_required_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, env, repo, evidence, _principal, bundle, _revision = self.capture_fixture(root)
+            env.pop("GITHUB_OUTPUT", None)
+            upstream_path = evidence / "release-record.json"
+            upstream = json.loads(upstream_path.read_text())
+            upstream.update(schema_version=2, reader_protocols=["manual-editorial-publication-v1"])
+            upstream_path.write_text(json.dumps(upstream))
+            image = release.IMAGE + "@" + upstream["image_digest"]
+            binding = dict(contract="manual-editorial-floor-instance-v1", expected_image=image, pvc_name="ti-bot-data",
+                           pvc_uid="22222222-2222-4222-8222-222222222222", database_path="/app/data/data.db")
+            config = repo / "config.yaml"
+            config.write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ti-bot-config\n  namespace: ti-bot\ndata:\n  manual-publication-floor.json: |\n    " + json.dumps(binding) + "\n")
+            subprocess.run(["git", "-C", str(repo), "add", "config.yaml"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "reviewed floor configuration"], check=True, capture_output=True)
+            revision = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            identity_path = evidence / "operator-identity.json"
+            identity = json.loads(identity_path.read_text())
+            identity["infrastructure_sha"] = revision
+            identity_path.write_text(json.dumps(identity))
+            proof_path = evidence / "source-proof.json"
+            proof = json.loads(proof_path.read_text())
+            proof["infrastructure_sha"] = revision
+            proof["config_sha256"] = hashlib.sha256(config.read_bytes()).hexdigest()
+            proof["reports"] = {name: hashlib.sha256((evidence / name).read_bytes()).hexdigest() for name in EVIDENCE if name not in ("source-proof.json", "mirror-inspection.json")}
+            proof_path.write_text(json.dumps(proof))
+            args[-1] = hashlib.sha256(proof_path.read_bytes()).hexdigest()
+            captured = subprocess.run(args, capture_output=True, text=True, env=env)
+            self.assertEqual(captured.returncode, 0, captured.stderr)
+            manifest = root / "deployment.yaml"
+            original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+            current = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())["image"]
+            manifest.write_text(original.replace("      containers:\n", "      initContainers:\n        - name: publication-reader-floor\n          image: " + current["repository"] + "@" + current["digest"] + "\n      containers:\n", 1))
+            output = root / "floor-proposal"
+            proposed = subprocess.run(["python3", str(SCRIPT), "propose", "--candidate", str(bundle / "candidate.json"),
+                "--config", str(config), "--manifest", str(manifest), "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                "--digest", upstream["image_digest"], "--output-directory", str(output)], capture_output=True, text=True, env=env)
+            self.assertEqual(proposed.returncode, 0, proposed.stderr)
+            self.assertEqual(json.loads((output / "release-prod.json").read_text())["schema_version"], 3)
+            checked = subprocess.run(["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr", "--require-reader-floor-layout",
+                "--manifest", str(output / "deployment.yaml"), "--record", str(output / "release-prod.json"), "--config", str(config)],
+                capture_output=True, text=True, env=env)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
 
     def test_operator_capture_projects_upstream_without_disclosing_extra_fields(self):
         with tempfile.TemporaryDirectory() as directory:

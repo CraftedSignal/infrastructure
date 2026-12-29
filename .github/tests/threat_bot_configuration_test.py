@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -77,6 +78,39 @@ class ConfigurationTest(unittest.TestCase):
                 release.stage_configuration(self.args(self.revision), run=self.run_remote)
             self.payload[key] = old
             self.assertFalse(self.output.exists())
+
+
+    def test_floor_release_exact_git_config_bytes_survive_cli_capture_propose_and_pin(self):
+        root = Path(self.tmp.name)
+        script = ROOT / ".github/scripts/threat-bot-release.py"
+        published = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())
+        upstream = root / "upstream.json"
+        upstream.write_text(json.dumps(published["upstream"]))
+        inspection = root / "inspection.json"
+        inspection.write_text(json.dumps(dict(Digest=published["image"]["digest"], Architecture="amd64", Os="linux",
+            Labels={"org.opencontainers.image.source": "https://github.com/CraftedSignal/threat-bot",
+                    "org.opencontainers.image.revision": published["source"]["sha"],
+                    "org.opencontainers.image.version": published["upstream"]["version"]})))
+        environment = os.environ.copy()
+        environment.pop("GITHUB_OUTPUT", None)
+        def cli(*args):
+            result = subprocess.run(["python3", str(script), *map(str, args)], capture_output=True, text=True, env=environment)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for index, raw in enumerate((self.raw, self.raw.replace(b"\n", b"\r\n"), self.raw.rstrip(b"\n"))):
+            config = root / ("exact-" + str(index) + ".yaml")
+            config.write_bytes(raw)
+            bundle, output = root / ("candidate-" + str(index)), root / ("proposal-" + str(index))
+            cli("capture-ghcr", "--release-record", upstream, "--inspection", inspection,
+                "--version", published["upstream"]["version"], "--source-sha", published["source"]["sha"],
+                "--config", config, "--bundle", bundle, "--infrastructure-sha", "c" * 40,
+                "--configuration-revision", "d" * 40, "--run-id", "123")
+            cli("propose", "--candidate", bundle / "candidate.json", "--config", config,
+                "--current-config", ROOT / "k8s/threat-bot/configmap.yaml", "--manifest", ROOT / "k8s/threat-bot/deployment.yaml",
+                "--record", ROOT / "k8s/threat-bot/release-prod.json", "--digest", published["image"]["digest"], "--output-directory", output)
+            self.assertEqual((output / "configmap.yaml").read_bytes(), raw)
+            self.assertEqual(json.loads((output / "release-prod.json").read_text())["config_sha256"], hashlib.sha256(raw).hexdigest())
+            cli("validate-pin", "--require-canonical", "--require-ghcr", "--manifest", output / "deployment.yaml",
+                "--record", output / "release-prod.json", "--config", output / "configmap.yaml")
 
 
 if __name__ == "__main__":
