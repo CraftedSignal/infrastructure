@@ -82,12 +82,32 @@ def read(path, limit=MAX_JSON):
 
 def metadata(value, kind, name=None, uid=False):
     require(value["kind"] == kind and value["apiVersion"] == ("apps/v1" if kind in ("Deployment", "ReplicaSet") else "v1"))
-    meta = value["metadata"]
+    return metadata_fields(value["metadata"], name, uid)
+
+
+def metadata_fields(meta, name=None, uid=False):
+    require(type(meta) is dict)
     require(meta["namespace"] == NAMESPACE and not meta.get("deletionTimestamp"))
     require(isinstance(meta["name"], str) and meta["name"] and (name is None or meta["name"] == name))
     if uid:
         identity(meta["uid"])
     return meta
+
+
+def complete_pod_list(value):
+    require(value["kind"] == "PodList" and value["apiVersion"] == "v1" and
+            type(value["items"]) is list and len(value["items"]) == 1)
+    listing = value.get("metadata", {})
+    require(type(listing) is dict)
+    remaining = listing.get("remainingItemCount", 0)
+    require(("continue" not in listing or type(listing["continue"]) is str and listing["continue"] == "") and
+            type(remaining) is int and remaining == 0)
+    pod = value["items"][0]
+    require(type(pod) is dict)
+    # Native PodList entries may omit TypeMeta; any present declaration is exact.
+    require(all(key not in pod or type(pod[key]) is str and pod[key] == expected
+                for key, expected in (("kind", "Pod"), ("apiVersion", "v1"))))
+    return pod, metadata_fields(pod["metadata"], uid=True)
 
 
 def deployment(value, live=False):
@@ -253,12 +273,7 @@ def verify(args):
     require(type(dep["status"].get("unavailableReplicas", 0)) is int and dep["status"].get("unavailableReplicas", 0) == 0)
     require(isinstance(config_meta["resourceVersion"], str) and config_meta["resourceVersion"])
     pods, _ = read(args.pods)
-    require(pods["kind"] == "PodList" and pods["apiVersion"] == "v1" and type(pods["items"]) is list and len(pods["items"]) == 1)
-    listing = pods.get("metadata", {})
-    remaining = listing.get("remainingItemCount", 0)
-    require(not listing.get("continue") and type(remaining) is int and remaining == 0)
-    pod = pods["items"][0]
-    pod_meta = metadata(pod, "Pod", uid=True)
+    pod, pod_meta = complete_pod_list(pods)
     selector = dep["spec"]["selector"]
     require(set(selector) == {"matchLabels"} and selector["matchLabels"] and
             all(pod_meta["labels"].get(k) == v for k, v in selector["matchLabels"].items()))
@@ -273,7 +288,11 @@ def verify(args):
     for key, name in (("containerStatuses", args.main_container), ("initContainerStatuses", args.init_container)):
         require(len(pod["status"][key]) == 1)
         status = named(pod["status"][key], name)
-        require(status["image"] == args.expected_image and status["imageID"] in
+        display = status["image"]
+        # CRI may display its config ID here; spec image and imageID bind identity.
+        require(type(display) is str and (display == args.expected_image or
+                display.startswith("sha256:") and HASH.fullmatch(display[7:])))
+        require(status["imageID"] in
                 (args.expected_image, "docker-pullable://" + args.expected_image, "containerd://" + args.expected_image) and
                 type(status["restartCount"]) is int and status["restartCount"] == 0 and status["ready"] is True)
     main = pod["status"]["containerStatuses"][0]

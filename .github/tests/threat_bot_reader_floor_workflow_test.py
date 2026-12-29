@@ -198,6 +198,55 @@ print(json.dumps(api[key]))
         self.assertEqual(sum(call[:1] == ["apply"] for call in calls), 1)
         self.assertEqual(json.loads((folder / "preproof.json").read_text())["old_counts"]["readyReplicas"], 0)
 
+    def test_native_podlist_omitted_item_typemeta_preserves_exact_api_bytes(self):
+        for absent in (("kind", "apiVersion"), ("kind",), ("apiVersion",)):
+            with self.subTest(absent=absent):
+                self.setUp()
+                for key in absent:self.api_case["pods"]["items"][0].pop(key)
+                raw = (json.dumps(self.api_case["pods"]) + "\n").encode()
+                result = self.flow()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                folder = self.runtime / "threat-bot-reader-floor"
+                self.assertTrue((folder / "postproof.json").is_file())
+                self.assertEqual((folder / "pods.json").read_bytes(), raw)
+
+    def test_invalid_native_podlist_refuses_before_replicaset_fetch(self):
+        cases = [(key, value) for key in ("kind", "apiVersion") for value in (None, False, 0, [], {}, "wrong")]
+        cases += [("continue", value) for value in ("next-page", None, False, 0)]
+        cases += [("remainingItemCount", value) for value in (1, True, None, "0")]
+        cases += [("additional-item", None), ("extra-owner", None)]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                self.setUp()
+                pods = self.api_case["pods"]
+                if key in ("kind", "apiVersion"):pods["items"][0][key] = value
+                elif key in ("continue", "remainingItemCount"):pods.setdefault("metadata", {})[key] = value
+                elif key == "additional-item":pods["items"].append(copy.deepcopy(pods["items"][0]))
+                else:pods["items"][0]["metadata"]["ownerReferences"].append(copy.deepcopy(pods["items"][0]["metadata"]["ownerReferences"][0]))
+                result = self.flow()
+                self.assertNotEqual(result.returncode, 0)
+                folder = self.runtime / "threat-bot-reader-floor"
+                self.assertFalse((folder / "postproof.json").exists())
+                calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+                self.assertFalse(any("replicaset" in call for call in calls))
+
+    def test_cri_config_id_display_keeps_spec_and_runtime_identity_authoritative(self):
+        for damage in (None, "main-spec", "init-spec", "main-id", "init-id"):
+            with self.subTest(damage=damage):
+                self.setUp()
+                pod = self.api_case["pods"]["items"][0]
+                for key in ("containerStatuses", "initContainerStatuses"):
+                    pod["status"][key][0]["image"] = "sha256:" + "c" * 64
+                if damage in ("main-spec", "init-spec"):
+                    key = "containers" if damage == "main-spec" else "initContainers"
+                    pod["spec"][key][0]["image"] = "sha256:" + "d" * 64
+                if damage in ("main-id", "init-id"):
+                    key = "containerStatuses" if damage == "main-id" else "initContainerStatuses"
+                    pod["status"][key][0]["imageID"] = "sha256:" + "d" * 64
+                result = self.flow()
+                self.assertEqual(result.returncode == 0, damage is None, result.stderr)
+                self.assertEqual((self.runtime / "threat-bot-reader-floor/postproof.json").exists(), damage is None)
+
     def test_unsupported_old_declaration_refuses_before_cloud_and_apply(self):
         path = self.repo / "k8s/threat-bot/release-prod.json"
         record = json.loads(path.read_text()); record["upstream"]["schema_version"] = 1

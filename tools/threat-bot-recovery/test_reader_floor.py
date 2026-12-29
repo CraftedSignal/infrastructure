@@ -350,6 +350,80 @@ class ReaderFloorCLI(unittest.TestCase):
         self.pods["metadata"] = {"continue": "", "remainingItemCount": 0}
         self.good("verify-instance")
 
+    def test_native_podlist_item_typemeta_may_be_absent_without_rewriting(self):
+        for absent in (("kind", "apiVersion"), ("kind",), ("apiVersion",), ()):
+            with self.subTest(absent=absent):
+                self.setUp()
+                self.bind()
+                for key in absent:self.pod.pop(key)
+                raw = json.dumps(self.pods).encode()
+                self.good("verify-instance")
+                self.assertEqual((self.root / "pods.json").read_bytes(), raw)
+
+    def test_present_pod_item_typemeta_must_match_exactly(self):
+        for key in ("kind", "apiVersion"):
+            for value in (None, False, 0, [], {}, "wrong"):
+                with self.subTest(key=key, value=value):
+                    self.setUp()
+                    self.bind()
+                    self.pod[key] = value
+                    self.refused("verify-instance")
+
+    def test_standalone_resource_typemeta_remains_required(self):
+        for resource in ("pvc", "configmap", "deployment", "rs"):
+            for key in ("kind", "apiVersion"):
+                with self.subTest(resource=resource, absent=key):
+                    self.setUp()
+                    self.bind()
+                    getattr(self, resource).pop(key)
+                    self.refused("verify-instance")
+
+    def test_complete_podlist_continue_must_be_absent_or_empty_string(self):
+        for value in ("next-page", None, False, 0, [], {}):
+            with self.subTest(continuation=value):
+                self.setUp()
+                self.bind()
+                self.pods["metadata"] = {"continue": value, "remainingItemCount": 0}
+                self.refused("verify-instance")
+
+    def test_cri_config_id_display_is_allowed_with_exact_runtime_identity(self):
+        for prefix in ("", "docker-pullable://", "containerd://"):
+            with self.subTest(runtime_prefix=prefix):
+                self.setUp()
+                self.bind()
+                for key in ("containerStatuses", "initContainerStatuses"):
+                    status = self.pod["status"][key][0]
+                    status["image"] = "sha256:" + "c" * 64
+                    status["imageID"] = prefix + IMAGE
+                self.good("verify-instance")
+
+    def test_cri_display_digest_never_overrides_spec_or_runtime_identity(self):
+        for owner in ("containers", "initContainers", "containerStatuses", "initContainerStatuses"):
+            with self.subTest(owner=owner):
+                self.setUp()
+                self.bind()
+                for key in ("containerStatuses", "initContainerStatuses"):
+                    self.pod["status"][key][0]["image"] = "sha256:" + "c" * 64
+                if owner.endswith("Statuses"):
+                    self.pod["status"][owner][0]["imageID"] = AR + "@sha256:" + "d" * 64
+                else:
+                    self.pod["spec"][owner][0]["image"] = AR + "@sha256:" + "d" * 64
+                self.refused("verify-instance")
+
+    def test_cri_display_shape_is_strict(self):
+        invalid = (None, False, 0, [], {}, "arbitrary", AR + ":v1.2.3", "SHA256:" + "c" * 64,
+                   "sha256:" + "C" * 64, "sha256:" + "c" * 63, "sha256:" + "c" * 65,
+                   "sha256:" + "c" * 64 + "\n", "sha256:" + "c" * 64 + ":tag")
+        for key in ("containerStatuses", "initContainerStatuses"):
+            for value in ("missing", *invalid):
+                with self.subTest(owner=key, display=value):
+                    self.setUp()
+                    self.bind()
+                    status = self.pod["status"][key][0]
+                    if value == "missing":status.pop("image")
+                    else:status["image"] = value
+                    self.refused("verify-instance")
+
 
 if __name__ == "__main__":
     unittest.main()
