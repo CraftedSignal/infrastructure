@@ -129,6 +129,14 @@ jobs:
           python3 .github/scripts/threat-bot-release.py resolve-ghcr --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --version "$VERSION" --source-sha "$SOURCE_SHA"
           python3 -c 'import json,sys; from pathlib import Path; r=json.loads(Path(sys.argv[1]).read_text()); assert Path(sys.argv[2]).read_text().strip() == r["image"]' "$RUNNER_TEMP/upstream-release/release-record.json" "$RUNNER_TEMP/upstream-release/image-digest.txt"
 
+      - name: Validate optional reader floor binding
+        env:
+          SOURCE_SHA: ${{ steps.resolve.outputs.source-sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/threat-bot-release.py check-reader-floor-binding --release-record "$RUNNER_TEMP/upstream-release/release-record.json" --version "$VERSION" --source-sha "$SOURCE_SHA" --config "$RUNNER_TEMP/threat-bot-configmap.yaml" --if-present
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
@@ -318,7 +326,7 @@ jobs:
           set -euo pipefail
           test -z "$REQUESTED_VERSION" || { echo '::error::Deploy accepts only the committed manifest; leave version empty'; exit 1; }
           test -z "$CONFIGURATION_REVISION" || { echo '::error::Deploy accepts only committed configuration; leave configuration_revision empty'; exit 1; }
-          python3 .github/scripts/threat-bot-release.py validate-pin --require-canonical --require-ghcr --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --config k8s/threat-bot/configmap.yaml
+          python3 .github/scripts/threat-bot-release.py validate-pin --require-canonical --require-ghcr --require-reader-floor-layout --manifest k8s/threat-bot/deployment.yaml --record k8s/threat-bot/release-prod.json --config k8s/threat-bot/configmap.yaml
 
       - name: Authenticate to Google Cloud
         id: auth
@@ -417,6 +425,12 @@ jobs:
           project_id: ${{ secrets.GCP_PROJECT_ID_PROD }}
           use_dns_based_endpoint: true
 
+      - name: Verify reader floor binding before apply
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 tools/threat-bot-recovery/reader_floor_kube.py preapply --directory "$RUNNER_TEMP/threat-bot-reader-floor"
+
       - name: Recheck current main before operation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -463,6 +477,12 @@ jobs:
           }
           run_check kubectl rollout status deployment/ti-bot -n ti-bot --timeout=12m
           run_check kubectl get pods -n ti-bot -l app.kubernetes.io/name=ti-bot
+
+      - name: Verify reader floor instance after rollout
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 tools/threat-bot-recovery/reader_floor_kube.py postapply --directory "$RUNNER_TEMP/threat-bot-reader-floor"
 
       - name: Generate Deployment Summary
         env:
