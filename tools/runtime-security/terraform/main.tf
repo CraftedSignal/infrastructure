@@ -74,6 +74,9 @@ resource "google_project_iam_custom_role" "inventory" {
   title    = "Runtime artifact inventory"
   permissions = [
     "run.services.list",
+    # Rollout settling re-reads the service returned by list; revisions use
+    # their existing get permission. Neither operation changes the service.
+    "run.services.get",
     "run.revisions.get",
     "run.jobs.list",
     "run.executions.list",

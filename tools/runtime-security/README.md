@@ -33,6 +33,13 @@ actual execution are verified.
   `serviceusage.services.get` and never enables or disables an API. Unfinished
   executions/tasks that are reconciling fail coverage rather than trusting
   potentially stale running counts or image fields.
+  A reconciling service or serving revision is re-read within one bounded
+  settling allowance shared by the scan. Service polling requires
+  `run.services.get` in addition to `run.services.list`; serving revisions
+  require `run.revisions.get`. A denied read or an exhausted allowance still
+  fails coverage. These permissions belong to the dedicated inventory custom
+  role in the two configured projects; no deployment or general viewer role is
+  needed.
 * GKE system-namespace addon reconciliation labels give a separate
   `google-managed-addon` attribution. Other images are explicitly
   `customer-or-unclassified`. All images remain in inventory. The selected

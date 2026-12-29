@@ -58,7 +58,7 @@ run "dedicated_workflow_identity_and_read_only_inventory" {
     condition = alltrue([
       for project in ["craftedsignal-prod", "craftedsignal-shared"] :
       toset(google_project_iam_custom_role.inventory[project].permissions) == toset([
-        "run.services.list", "run.revisions.get", "run.jobs.list",
+        "run.services.list", "run.services.get", "run.revisions.get", "run.jobs.list",
         "run.executions.list", "run.tasks.list", "serviceusage.services.get",
       ]) && google_project_iam_member.inventory[project].member == "serviceAccount:sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com"
     ])
