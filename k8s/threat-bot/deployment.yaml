@@ -5,7 +5,7 @@ metadata:
   namespace: ti-bot
   annotations:
     threat-bot.craftedsignal.io/source-repository: "CraftedSignal/threat-bot"
-    threat-bot.craftedsignal.io/source-revision: "9bc2ee1d1a7c61ed3ab82e017e7fd22a13300e60"
+    threat-bot.craftedsignal.io/source-revision: "e630a99029177787bfb3ca9e894376ef2f44e8d3"
   labels:
     app.kubernetes.io/name: ti-bot
 spec:
@@ -21,9 +21,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ti-bot
-        app.kubernetes.io/version: "9bc2ee1d1a7c61ed3ab82e017e7fd22a13300e60"
+        app.kubernetes.io/version: "e630a99029177787bfb3ca9e894376ef2f44e8d3"
       annotations:
-        threat-bot.craftedsignal.io/config-sha256: "35a3037115a39e4e048df6418b26a423bd11424ba7e680e6f7c419922dd7d089"
+        threat-bot.craftedsignal.io/config-sha256: "57451d6136c112d8003e66e9edbd31ad90f0f4fd96690847d208f4c07ec3b464"
     spec:
       serviceAccountName: ti-bot
       automountServiceAccountToken: false
@@ -34,10 +34,52 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: publication-reader-floor
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d
+          imagePullPolicy: IfNotPresent
+          args:
+            - publication-reader-floor
+            - --db
+            - /app/data/data.db
+            - --binding-json
+            - /app/config/manual-publication-floor.json
+            - --pod-uid-env
+            - POD_UID
+            - --output
+            - /dev/termination-log
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.uid
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+              readOnly: true
+            # Native SQL stays read-only; RW permits SQLite WAL/SHM bookkeeping.
+            - name: data
+              mountPath: /app/data
+              readOnly: false
       containers:
         - name: ti-bot
-          # Source: CraftedSignal/threat-bot@9bc2ee1d1a7c61ed3ab82e017e7fd22a13300e60. Digest-pinned release.
-          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:879c5b5da95b0359b4628986cbd4889d91af169f0f6ba2b93e84ddc19c36d86c
+          # Source: CraftedSignal/threat-bot@e630a99029177787bfb3ca9e894376ef2f44e8d3. Digest-pinned release.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d
           imagePullPolicy: IfNotPresent
           args: ["-config=/app/config/config.yaml", "run"]
           securityContext:

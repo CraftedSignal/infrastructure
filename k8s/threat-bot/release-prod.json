@@ -1,34 +1,37 @@
 {
-  "config_sha256": "35a3037115a39e4e048df6418b26a423bd11424ba7e680e6f7c419922dd7d089",
+  "config_sha256": "57451d6136c112d8003e66e9edbd31ad90f0f4fd96690847d208f4c07ec3b464",
   "configuration": {
     "path": "k8s/threat-bot/configmap.yaml",
     "repository": "CraftedSignal/infrastructure",
-    "revision": "5ed25832a3cfbf6b232d8bf881667b51a8b900cb"
+    "revision": "7775d505746e193b56648deb61a743d3f0cf8a84"
   },
   "image": {
-    "digest": "sha256:879c5b5da95b0359b4628986cbd4889d91af169f0f6ba2b93e84ddc19c36d86c",
+    "digest": "sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d",
     "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
   },
   "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
   "schema_version": 2,
   "source": {
     "repository": "CraftedSignal/threat-bot",
-    "sha": "9bc2ee1d1a7c61ed3ab82e017e7fd22a13300e60"
+    "sha": "e630a99029177787bfb3ca9e894376ef2f44e8d3"
   },
   "status": "desired-manifest",
   "upstream": {
-    "image": "ghcr.io/craftedsignal/threat-bot@sha256:879c5b5da95b0359b4628986cbd4889d91af169f0f6ba2b93e84ddc19c36d86c",
-    "image_digest": "sha256:879c5b5da95b0359b4628986cbd4889d91af169f0f6ba2b93e84ddc19c36d86c",
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d",
+    "image_digest": "sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d",
     "platform": "linux/amd64",
+    "reader_protocols": [
+      "manual-editorial-publication-v1"
+    ],
     "repository": "CraftedSignal/threat-bot",
-    "revision": "9bc2ee1d1a7c61ed3ab82e017e7fd22a13300e60",
-    "schema_version": 1,
-    "version": "v0.14.45",
+    "revision": "e630a99029177787bfb3ca9e894376ef2f44e8d3",
+    "schema_version": 2,
+    "version": "v0.14.46",
     "workflow": ".github/workflows/release.yml"
   },
   "validator": {
     "repository": "CraftedSignal/infrastructure",
-    "run_id": "52555024055",
-    "sha": "5ed25832a3cfbf6b232d8bf881667b51a8b900cb"
+    "run_id": "52581689469",
+    "sha": "ecca24c7b3f62e8b0953e41e9d80969c505074f0"
   }
 }

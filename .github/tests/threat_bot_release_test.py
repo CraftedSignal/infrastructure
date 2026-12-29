@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+from threat_bot_test_fixture import historical_pair
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/threat-bot-release.py"
@@ -33,15 +34,15 @@ class ReleaseTest(unittest.TestCase):
         self.export()
         self.image_id = "sha256:" + "b" * 64
         self.infra_sha = "c" * 40
-        self.config = self.root / "config.yaml"
-        self.config.write_bytes((ROOT / "k8s/threat-bot/configmap.yaml").read_bytes())
+        historical = historical_pair(self.root / "historical", ROOT)
+        self.config = historical.config
         self.manifest = self.root / "deployment.yaml"
         # Explicit bootstrap fixture: tests must still work after the committed
         # deployment transitions to a canonical image with complete provenance.
         self.legacy_source = "8c978278ab506cb3d9c2262401897488f9bc9f40"
         legacy_image = "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/ti-bot"
         legacy_digest = "sha256:9026a3131d94a7339ead29527f09783ef570433ab68c3ba981b32469995ce57b"
-        manifest = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        manifest = historical.manifest.read_text()
         for key, value in (("source-repository", "CraftedSignal/ti-bot"), ("source-revision", self.legacy_source)):
             manifest = re.sub(r"^(    threat-bot\.craftedsignal\.io/" + key + r": ).+$",
                               lambda match: match[1] + '"' + value + '"', manifest, flags=re.M)
@@ -247,7 +248,7 @@ class ReleaseTest(unittest.TestCase):
         self.capture()
         self.propose()
         fixture = self.root / "canonical-checkout"
-        for name in (".github/scripts/threat-bot-release.py", ".github/tests/threat_bot_release_test.py", "k8s/threat-bot/configmap.yaml"):
+        for name in (".github/scripts/threat-bot-release.py", ".github/tests/threat_bot_release_test.py", ".github/tests/threat_bot_test_fixture.py", "k8s/threat-bot/configmap.yaml"):
             dest = fixture / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)

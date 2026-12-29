@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+from threat_bot_test_fixture import historical_pair
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/threat-bot-release.py"
@@ -27,10 +28,12 @@ class GHCRReleaseTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.historical = historical_pair(self.root / "historical", ROOT)
         self.config = self.root / "config.yaml"
         self.config.write_text("reviewed production config\n")
         self.revision = "a" * 40
         self.digest = "sha256:" + "b" * 64
+        self.version = "v0.1.0"
         self.record = {
             "schema_version": 1, "repository": "CraftedSignal/threat-bot",
             "version": "v0.1.0", "revision": self.revision,
@@ -51,7 +54,7 @@ class GHCRReleaseTest(unittest.TestCase):
         inspection.write_text(json.dumps(self.inspection))
         command = [
             "python3", str(SCRIPT), "capture-ghcr", "--release-record", str(record),
-            "--inspection", str(inspection), "--version", "v0.1.0", "--source-sha", self.revision,
+            "--inspection", str(inspection), "--version", self.version, "--source-sha", self.revision,
             "--config", str(self.config), "--bundle", str(self.bundle),
             "--infrastructure-sha", "c" * 40, "--run-id", "123",
         ]
@@ -63,11 +66,11 @@ class GHCRReleaseTest(unittest.TestCase):
 
     def manual_reader_proposal(self, output):
         command = ["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
-                   "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--config", str(self.config), "--manifest", str(self.historical.manifest),
                    "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--digest", self.digest,
                    "--output-directory", str(output)]
         if "configuration" in json.loads((self.bundle / "candidate.json").read_text()):
-            command += ["--current-config", str(ROOT / "k8s/threat-bot/configmap.yaml")]
+            command += ["--current-config", str(self.historical.config)]
         result = run_cli(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return ["python3", str(SCRIPT), "validate-pin", "--require-canonical", "--require-ghcr",
@@ -197,8 +200,8 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertEqual(run_cli(verify, capture_output=True).returncode, 0)
         output = self.root / "configuration-proposal"
         propose = ["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
-                   "--config", str(sealed), "--current-config", str(ROOT / "k8s/threat-bot/configmap.yaml"),
-                   "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--config", str(sealed), "--current-config", str(self.historical.config),
+                   "--manifest", str(self.historical.manifest),
                    "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--digest", self.digest,
                    "--output-directory", str(output)]
         result = run_cli(propose, capture_output=True, text=True)
@@ -222,6 +225,13 @@ class GHCRReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "revision=" + "c" * 40)
         self.config = staged
+        published = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())
+        self.record = published["upstream"]
+        self.revision, self.digest = self.record["revision"], self.record["image_digest"]
+        self.version = self.record["version"]
+        self.inspection["Digest"] = self.digest
+        self.inspection["Labels"].update({"org.opencontainers.image.revision": self.revision,
+                                           "org.opencontainers.image.version": self.version})
         self.capture(configuration_revision=result.stdout.strip().removeprefix("revision="))
         candidate = json.loads((self.bundle / "candidate.json").read_text())
         self.assertEqual(candidate["configuration"]["revision"], candidate["validator"]["sha"])
@@ -239,7 +249,7 @@ class GHCRReleaseTest(unittest.TestCase):
         candidate_path.write_text(json.dumps(candidate))
         output = self.root / "proposal"
         command = ["python3", str(SCRIPT), "propose", "--candidate", str(candidate_path),
-                   "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                   "--config", str(self.config), "--manifest", str(self.historical.manifest),
                    "--record", str(ROOT / "k8s/threat-bot/release-prod.json"), "--output-directory", str(output),
                    "--digest", self.digest]
         result = run_cli(command, capture_output=True, text=True)
@@ -275,7 +285,7 @@ class GHCRReleaseTest(unittest.TestCase):
     def test_proposal_and_committed_pin_keep_exact_upstream_digest(self):
         self.capture()
         manifest = self.root / "deployment.yaml"
-        manifest.write_bytes((ROOT / "k8s/threat-bot/deployment.yaml").read_bytes())
+        manifest.write_bytes(self.historical.manifest.read_bytes())
         record = self.root / "release-prod.json"
         record.write_bytes((ROOT / "k8s/threat-bot/release-prod.json").read_bytes())
         output = self.root / "proposal"
@@ -300,7 +310,7 @@ class GHCRReleaseTest(unittest.TestCase):
 
     def test_proposal_sets_missing_and_refreshes_old_pod_version_then_pin_rejects_tampering(self):
         self.capture()
-        original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        original = self.historical.manifest.read_text()
         original = re.sub(r"^        app\.kubernetes\.io/version:.*\n", "", original, flags=re.M)
         anchor = "      labels:\n        app.kubernetes.io/name: ti-bot\n"
         self.assertEqual(original.count(anchor), 1)
@@ -342,7 +352,7 @@ class GHCRReleaseTest(unittest.TestCase):
                         self.assertNotIn("digest_image=", rejected.stdout)
 
     def test_same_image_configuration_change_changes_only_the_pod_configuration_checksum(self):
-        manifest = ROOT / "k8s/threat-bot/deployment.yaml"
+        manifest = self.historical.manifest
         manifests = []
         for index, config in enumerate(("reviewed config one\n", "reviewed config two\n")):
             self.config.write_text(config)
@@ -369,7 +379,7 @@ class GHCRReleaseTest(unittest.TestCase):
         self.capture()
         output = self.root / "configuration-checksum-proposal"
         result = run_cli(["python3", str(SCRIPT), "propose", "--candidate", str(self.bundle / "candidate.json"),
-                          "--config", str(self.config), "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                          "--config", str(self.config), "--manifest", str(self.historical.manifest),
                           "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
                           "--output-directory", str(output), "--digest", self.digest], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -398,7 +408,7 @@ class GHCRReleaseTest(unittest.TestCase):
 
     def test_proposal_adds_missing_checksum_and_preserves_unrelated_pod_annotations(self):
         self.capture()
-        original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        original = self.historical.manifest.read_text()
         missing = re.sub(r"      annotations:\n        threat-bot\.craftedsignal\.io/config-sha256:[^\n]*\n", "", original)
         unrelated = original.replace("      annotations:\n", '      annotations:\n        example.invalid/note: "preserve"\n')
         for index, before in enumerate((missing, unrelated)):
@@ -477,7 +487,8 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
         self.inspection = self.root / "inspection.json"
         self.bundle = self.root / "candidate"
         self.manifest = self.root / "deployment.yaml"
-        self.single = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+        self.historical = historical_pair(self.root / "historical", ROOT)
+        self.single = self.historical.manifest.read_text()
         old_image = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())["image"]
         self.init = ("      initContainers:\n        - name: publication-reader-floor\n          image: " +
                      old_image["repository"] + "@" + old_image["digest"] + "\n")
@@ -536,7 +547,7 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
     def propose(self, name="proposal", success=True):
         output = self.root / name
         self.cli("propose", "--candidate", self.bundle / "candidate.json", "--config", self.config,
-                 "--current-config", ROOT / "k8s/threat-bot/configmap.yaml", "--manifest", self.manifest,
+                 "--current-config", self.historical.config, "--manifest", self.manifest,
                  "--record", ROOT / "k8s/threat-bot/release-prod.json", "--digest", self.digest,
                  "--output-directory", output, success=success)
         if not success:
@@ -661,6 +672,39 @@ class FloorReleaseEvolutionTest(unittest.TestCase):
                 actual = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.binread(ARGV[0]))['data']['manual-publication-floor.json'])", str(output / "configmap.yaml")]))
                 self.assertEqual(actual, expected)
                 self.pin(output, strict=True)
+
+class HistoricalFixtureBoundaryTest(unittest.TestCase):
+    def test_historical_pair_does_not_inherit_source_floor_layout_or_binding(self):
+        from threat_bot_test_fixture import historical_pair
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            folder = source / "k8s/threat-bot"
+            folder.mkdir(parents=True)
+            (folder / "release-prod.json").write_bytes((ROOT / "k8s/threat-bot/release-prod.json").read_bytes())
+            (folder / "deployment.yaml").write_text("initContainers: [unrelated-source-floor]\n")
+            (folder / "configmap.yaml").write_text("data:\n  manual-publication-floor.json: unrelated-source-binding\n")
+            fixture = historical_pair(root / "historical", source)
+            parsed = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
+                "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(fixture.manifest)]))
+            pod = parsed["spec"]["template"]["spec"]
+            self.assertNotIn("initContainers", pod)
+            self.assertEqual([item["name"] for item in pod["containers"]], ["ti-bot"])
+            record = json.loads((folder / "release-prod.json").read_text())
+            self.assertEqual(pod["containers"][0]["image"], record["image"]["repository"] + "@" + record["image"]["digest"])
+            self.assertNotIn(b"manual-publication-floor.json", fixture.config.read_bytes())
+            self.assertNotIn("unrelated-source", fixture.manifest.read_text())
+
+    def test_explicit_floor_factory_has_exactly_one_init(self):
+        fixture = FloorReleaseEvolutionTest()
+        fixture.setUp()
+        try:
+            self.assertNotIn("      initContainers:\n", fixture.single)
+            self.assertEqual(fixture.dual.count("      initContainers:\n"), 1)
+            self.assertEqual(fixture.dual.count("- name: publication-reader-floor\n"), 1)
+        finally:
+            fixture.doCleanups()
+
 
 if __name__ == "__main__":
     unittest.main()

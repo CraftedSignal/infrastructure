@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from threat_bot_test_fixture import historical_pair
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +47,7 @@ class OperatorReleaseTest(unittest.TestCase):
             candidate.write_text(json.dumps(self.candidate()))
             output = root / "proposal"
             command = ["python3", str(SCRIPT), "propose", "--candidate", str(candidate), "--config", str(config),
-                       "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"), "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
+                       "--manifest", str(historical_pair(root / "historical", ROOT).manifest), "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
                        "--output-directory", str(output), "--digest", "sha256:" + "b" * 64]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -168,7 +169,7 @@ class OperatorReleaseTest(unittest.TestCase):
             output = root / "proposal"
             result = subprocess.run(["python3", str(SCRIPT), "propose", "--candidate", str(candidate_path),
                                      "--config", str(repo / "config.yaml"),
-                                     "--manifest", str(ROOT / "k8s/threat-bot/deployment.yaml"),
+                                     "--manifest", str(historical_pair(root / "historical", ROOT).manifest),
                                      "--record", str(ROOT / "k8s/threat-bot/release-prod.json"),
                                      "--output-directory", str(output), "--digest", upstream["image_digest"]],
                                     capture_output=True, text=True, env=env)
@@ -231,7 +232,7 @@ class OperatorReleaseTest(unittest.TestCase):
             captured = subprocess.run(args, capture_output=True, text=True, env=env)
             self.assertEqual(captured.returncode, 0, captured.stderr)
             manifest = root / "deployment.yaml"
-            original = (ROOT / "k8s/threat-bot/deployment.yaml").read_text()
+            original = historical_pair(root / "historical", ROOT).manifest.read_text()
             current = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())["image"]
             manifest.write_text(original.replace("      containers:\n", "      initContainers:\n        - name: publication-reader-floor\n          image: " + current["repository"] + "@" + current["digest"] + "\n      containers:\n", 1))
             output = root / "floor-proposal"

@@ -10,6 +10,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from threat_bot_test_fixture import historical_pair
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("release_configuration", ROOT / ".github/scripts/threat-bot-release.py")
@@ -82,6 +83,7 @@ class ConfigurationTest(unittest.TestCase):
 
     def test_floor_release_exact_git_config_bytes_survive_cli_capture_propose_and_pin(self):
         root = Path(self.tmp.name)
+        historical = historical_pair(root / "historical", ROOT)
         script = ROOT / ".github/scripts/threat-bot-release.py"
         published = json.loads((ROOT / "k8s/threat-bot/release-prod.json").read_text())
         upstream = root / "upstream.json"
@@ -105,7 +107,7 @@ class ConfigurationTest(unittest.TestCase):
                 "--config", config, "--bundle", bundle, "--infrastructure-sha", "c" * 40,
                 "--configuration-revision", "d" * 40, "--run-id", "123")
             cli("propose", "--candidate", bundle / "candidate.json", "--config", config,
-                "--current-config", ROOT / "k8s/threat-bot/configmap.yaml", "--manifest", ROOT / "k8s/threat-bot/deployment.yaml",
+                "--current-config", historical.config, "--manifest", historical.manifest,
                 "--record", ROOT / "k8s/threat-bot/release-prod.json", "--digest", published["image"]["digest"], "--output-directory", output)
             self.assertEqual((output / "configmap.yaml").read_bytes(), raw)
             self.assertEqual(json.loads((output / "release-prod.json").read_text())["config_sha256"], hashlib.sha256(raw).hexdigest())
