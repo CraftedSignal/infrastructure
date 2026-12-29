@@ -6,6 +6,14 @@ metadata:
   labels:
     app.kubernetes.io/name: ti-bot
 data:
+  manual-publication-floor.json: |
+    {
+      "contract": "manual-editorial-floor-instance-v1",
+      "database": "/app/data/data.db",
+      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:71937f25ee23b19cd6125a699ee7bb2192986d7f2b68a09109363bbde6baae3d",
+      "pvc_name": "ti-bot-data",
+      "pvc_uid": "cad0a548-9ba0-427c-8405-f348823d5863"
+    }
   config.yaml: |
     db:
       path: /app/data/data.db
