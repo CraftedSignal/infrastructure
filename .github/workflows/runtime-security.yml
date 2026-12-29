@@ -35,7 +35,7 @@ jobs:
       - name: Check scanner permission modules without cloud credentials
         run: |
           terraform fmt -check -recursive tools/runtime-security/terraform
-          for scanner_module in tools/runtime-security/terraform tools/runtime-security/terraform/kubernetes; do
+          for scanner_module in tools/runtime-security/terraform tools/runtime-security/terraform/project-iam tools/runtime-security/terraform/kubernetes; do
             terraform -chdir="$scanner_module" init -backend=false -input=false
             terraform -chdir="$scanner_module" validate -no-color
             terraform -chdir="$scanner_module" test -no-color

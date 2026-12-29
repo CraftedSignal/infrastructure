@@ -3,7 +3,6 @@ locals {
   rebuild_repository_id = "1477651392"
   owner_id              = "217312886"
   workflow_ref          = "CraftedSignal/infrastructure/.github/workflows/runtime-security.yml@refs/heads/main"
-  projects              = toset([var.prod_project_id, var.shared_project_id])
   image_repositories = toset([
     "craftedsignal",
     "error-reporting",
@@ -66,51 +65,12 @@ resource "google_service_account_iam_member" "federation_rebuild" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.scanner.name}/attribute.repository_id/${local.rebuild_repository_id}"
 }
 
-# Service Usage reads distinguish a disabled Run API from incomplete inventory.
-resource "google_project_iam_custom_role" "inventory" {
-  for_each = local.projects
-  project  = each.value
-  role_id  = "runtimeArtifactInventory"
-  title    = "Runtime artifact inventory"
-  permissions = [
-    "run.services.list",
-    # Rollout settling re-reads the service returned by list; revisions use
-    # their existing get permission. Neither operation changes the service.
-    "run.services.get",
-    "run.revisions.get",
-    "run.jobs.list",
-    "run.executions.list",
-    "run.tasks.list",
-    "serviceusage.services.get",
-  ]
-}
-
-resource "google_project_iam_member" "inventory" {
-  for_each = local.projects
-  project  = each.value
-  role     = google_project_iam_custom_role.inventory[each.key].name
-  member   = "serviceAccount:${google_service_account.scanner.email}"
-}
-
-# These permissions obtain endpoint metadata and connect to the DNS endpoint.
-# Kubernetes object access is separately limited by the RBAC submodule.
-resource "google_project_iam_custom_role" "cluster" {
-  project     = var.prod_project_id
-  role_id     = "runtimeClusterConnect"
-  title       = "Runtime inventory cluster connection"
-  permissions = ["container.clusters.get", "container.clusters.connect"]
-}
-
-resource "google_project_iam_member" "cluster" {
-  project = var.prod_project_id
-  role    = google_project_iam_custom_role.cluster.name
-  member  = "serviceAccount:${google_service_account.scanner.email}"
-
-  condition {
-    title       = "runtime-inventory-cluster"
-    description = "Only the configured production cluster; both accepted project identifiers are explicit."
-    expression  = "resource.type == 'container.googleapis.com/Cluster' && resource.name in ['projects/${var.prod_project_id}/locations/${var.region}/clusters/${var.cluster_name}', 'projects/${var.prod_project_number}/locations/${var.region}/clusters/${var.cluster_name}']"
-  }
+# Shared Terraform owns only shared-project inventory. Production owns its
+# own scanner roles through the same module and its existing provisioner.
+module "shared_project_iam" {
+  source                        = "./project-iam"
+  project_id                    = var.shared_project_id
+  scanner_service_account_email = google_service_account.scanner.email
 }
 
 resource "google_artifact_registry_repository_iam_member" "images" {

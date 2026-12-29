@@ -15,10 +15,6 @@ mock_provider "google" {
   }
 }
 
-variables {
-  prod_project_number = "589210153874"
-}
-
 run "dedicated_workflow_identity_and_read_only_inventory" {
   command = plan
 
@@ -55,23 +51,16 @@ run "dedicated_workflow_identity_and_read_only_inventory" {
   }
 
   assert {
-    condition = alltrue([
-      for project in ["craftedsignal-prod", "craftedsignal-shared"] :
-      toset(google_project_iam_custom_role.inventory[project].permissions) == toset([
+    condition = (
+      module.shared_project_iam.inventory.project == "craftedsignal-shared" &&
+      module.shared_project_iam.inventory.role_id == "runtimeArtifactInventory" &&
+      toset(module.shared_project_iam.inventory.permissions) == toset([
         "run.services.list", "run.services.get", "run.revisions.get", "run.jobs.list",
         "run.executions.list", "run.tasks.list", "serviceusage.services.get",
-      ]) && google_project_iam_member.inventory[project].member == "serviceAccount:sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com"
-    ])
-    error_message = "Inventory must have exactly the required Run/Service Usage reads in each scoped project."
-  }
-
-  assert {
-    condition = (
-      toset(google_project_iam_custom_role.cluster.permissions) == toset(["container.clusters.get", "container.clusters.connect"]) &&
-      google_project_iam_member.cluster.project == "craftedsignal-prod" &&
-      google_project_iam_member.cluster.condition[0].expression == "resource.type == 'container.googleapis.com/Cluster' && resource.name in ['projects/craftedsignal-prod/locations/europe-west1/clusters/craftedsignal-prod', 'projects/589210153874/locations/europe-west1/clusters/craftedsignal-prod']"
+      ]) && module.shared_project_iam.inventory.member == "serviceAccount:sa-runtime-security@craftedsignal-shared.iam.gserviceaccount.com" &&
+      module.shared_project_iam.cluster == null
     )
-    error_message = "GKE access must be metadata/connect only, scoped to this production cluster."
+    error_message = "The shared identity stack may grant only shared inventory reads, never production project or cluster IAM."
   }
 
   assert {
@@ -110,16 +99,6 @@ run "scanner_cutover_keeps_workflow_and_identity_pinned" {
     )
     error_message = "The rebuilt repo needs only its exact-ID scanner binding during cutover."
   }
-}
-
-run "invalid_project_number_is_rejected" {
-  command = plan
-
-  variables {
-    prod_project_number = "not-a-project-number"
-  }
-
-  expect_failures = [var.prod_project_number]
 }
 
 run "public_scanner_is_absent_by_default" {
