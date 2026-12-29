@@ -115,9 +115,14 @@ The dedicated identity is
 [`terraform/`](terraform/) module defines its separate federation pool, exact
 workflow trust restricted to the reviewed public repository, read-only inventory roles and
 repository pull permissions.
-The shared environment calls this module; the production environment calls its
-Kubernetes submodule for list-only pod/node access. These resources must be
-applied and verified before setting `RUNTIME_SECURITY_WIF_PROVIDER` to the
+The shared environment calls the identity module and owns only its shared-project
+inventory role. The production environment calls the reusable `project-iam`
+submodule for its own inventory and cluster-connection roles, and the Kubernetes
+submodule for list-only pod/node access. Production's existing Terraform
+provisioner already has project-local custom-role lifecycle permissions; shared
+Terraform does not gain production role administration. See
+[`terraform/OWNERSHIP.md`](terraform/OWNERSHIP.md) before migrating existing state.
+These resources must be applied and verified before setting `RUNTIME_SECURITY_WIF_PROVIDER` to the
 shared environment's `runtime_security_workload_identity_provider` output.
 The workflow explicitly uses that same provider name as its OIDC audience.
 No deployment identity or long-lived cloud key is needed.
