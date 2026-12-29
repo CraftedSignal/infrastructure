@@ -148,7 +148,10 @@ def pod_spec(spec, args, binding):
 
 def timestamp(value):
     require(isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", value))
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    base, dot, fraction = value[:-1].partition(".")
+    if dot:
+        base += "." + fraction[:6].ljust(6, "0")
+    return datetime.fromisoformat(base + "+00:00")
 
 
 def report(raw, terminated, args, binding, record, pod_uid):

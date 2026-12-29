@@ -235,6 +235,36 @@ class ReaderFloorCLI(unittest.TestCase):
         self.summary["observed_at"] = "2026-12-29T15:40:02.999999999Z"
         self.good("verify-instance")
 
+    def test_native_rfc3339_fraction_domain_zero_through_nine_digits(self):
+        for native_fraction, minimum_start in (
+            ("", ""), (".1", ".100000"), (".12", ".120000"), (".123", ".123000"),
+            (".1234", ".123400"), (".12345", ".123450"), (".123456", ".123456"),
+            (".1234567", ".123456"), (".12345678", ".123456"), (".123456789", ".123456"),
+        ):
+            with self.subTest(fraction=native_fraction):
+                self.setUp()
+                self.bind()
+                self.summary["observed_at"] = "2026-12-29T15:40:01" + native_fraction + "Z"
+                self.summary["database"]["mtime_utc"] = self.summary["observed_at"]
+                self.pod["status"]["initContainerStatuses"][0]["state"]["terminated"]["startedAt"] = (
+                    "2026-12-29T15:40:01" + minimum_start + "Z")
+                self.good("verify-instance")
+
+    def test_native_timestamp_keeps_strict_utc_fraction_and_calendar_domain(self):
+        for value in (
+            "2026-12-29T15:40:01.1234567890Z", "2026-12-29T15:40:01.Z",
+            "2026-12-29T15:40:01.123456+00:00", "2026-12-29T15:40:01.123456z",
+            "2026-02-30T15:40:01.123456Z", "2025-02-29T15:40:01.123456Z",
+            "2026-13-29T15:40:01.123456Z", "2026-12-29T24:40:01.123456Z",
+            "2026-12-29T15:60:01.123456Z", "2026-12-29T15:40:60.123456Z",
+        ):
+            with self.subTest(timestamp=value):
+                self.setUp()
+                self.bind()
+                self.summary["observed_at"] = "2026-12-29T15:40:01.123456Z"
+                self.summary["database"]["mtime_utc"] = value
+                self.refused("verify-instance")
+
     def test_duplicate_inventory_key_and_existing_proof_refused_without_public_details(self):
         self.bind()
         before = (self.root / "binding-proof.json").read_bytes()
