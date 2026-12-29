@@ -103,9 +103,34 @@ class PublicPlanSummaryTest(unittest.TestCase):
         self.assertIn('Observed drift',result.stdout)
         self.assertNotIn(SECRET,result.stdout + result.stderr)
 
+    def test_state_only_forget_is_separate_from_delete_and_never_exposes_values(self):
+        result = run({'resource_changes': [
+            resource('google_project_iam_custom_role', ['forget']),
+            resource('google_project_iam_member', ['forget']),
+            resource('google_project_iam_member', ['delete']),
+            resource(SECRET, ['forget'])]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('| Resource type | Create | Update | Delete | Read | Replace | Forget |', result.stdout)
+        self.assertIn('| google_project_iam_custom_role | 0 | 0 | 0 | 0 | 0 | 1 |', result.stdout)
+        self.assertIn('| google_project_iam_member | 0 | 0 | 1 | 0 | 0 | 1 |', result.stdout)
+        self.assertIn('| Other resources | 0 | 0 | 0 | 0 | 0 | 1 |', result.stdout)
+        self.assertIn('Forget counts remove state ownership without deleting cloud resources.', result.stdout)
+        self.assertIn('does not approve an apply', result.stdout)
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+
+    def test_forget_must_be_a_single_resource_action(self):
+        for plan in (
+                {'resource_changes': [resource('google_project_iam_member', ['forget', 'create'])]},
+                {'resource_changes': [resource('google_project_iam_member', ['update', 'forget'])]},
+                {'output_changes': {SECRET: {'actions': ['forget'], 'before': SECRET}}}):
+            with self.subTest(plan=plan):
+                result = run(plan)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+                self.assertNotIn(SECRET, result.stderr)
+
     def test_malformed_or_unsupported_plans_fail_without_partial_output(self):
         for plan in ({'resource_changes':None}, {'resource_changes':[{}]},
-                     {'resource_changes':[resource('google_storage_bucket',['forget'])]},
                      {'resource_changes':[resource('google_storage_bucket',[SECRET])]},
                      {'resource_changes':[resource('google_storage_bucket',['update'],'invalid')]},
                      {'resource_changes':[], 'format_version':'2.0'},
@@ -133,6 +158,28 @@ class PublicPlanSummaryTest(unittest.TestCase):
             result=run(plan)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertIn('No planned resource changes', result.stdout)
+
+    @unittest.skipUnless(shutil.which('terraform'), 'terraform is required for this regression')
+    def test_real_four_resource_state_handoff_is_summarized(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = pathlib.Path(temp)
+            config = folder / 'main.tf'
+            config.write_text('resource "terraform_data" "handoff" {\n count = 4\n input = "' + SECRET + '"\n}\n')
+            for command in (['terraform', 'init', '-backend=false', '-input=false'],
+                            ['terraform', 'apply', '-auto-approve', '-input=false']):
+                subprocess.run(command, cwd=folder, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, check=True)
+            config.write_text('removed {\n from = terraform_data.handoff\n lifecycle { destroy = false }\n}\n')
+            subprocess.run(['terraform', 'plan', '-input=false', '-out=out.tfplan'], cwd=folder,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            plan = json.loads(subprocess.check_output(['terraform', 'show', '-json', 'out.tfplan'],
+                                                     cwd=folder, stderr=subprocess.DEVNULL))
+            self.assertEqual([entry['change']['actions'] for entry in plan['resource_changes']],
+                             [['forget']] * 4)
+            result = run(plan)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('| Other resources | 0 | 0 | 0 | 0 | 0 | 4 |', result.stdout)
+            self.assertNotIn(SECRET, result.stdout + result.stderr)
 
     def test_public_workflow_keeps_plan_in_local_files(self):
         workflow = (SCRIPT.parents[1] / 'workflows/deploy-infra.yml').read_text()

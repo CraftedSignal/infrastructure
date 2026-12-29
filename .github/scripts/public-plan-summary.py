@@ -89,10 +89,11 @@ CATEGORIES = {
     }),
 }
 TYPE_CATEGORY = {name: category for category, names in CATEGORIES.items() for name in names}
-HEADERS = ('Create', 'Update', 'Delete', 'Read', 'Replace')
-ACTION_COLUMNS = {'create': 0, 'update': 1, 'delete': 2, 'read': 3}
+HEADERS = ('Create', 'Update', 'Delete', 'Read', 'Replace', 'Forget')
+ACTION_COLUMNS = {'create': 0, 'update': 1, 'delete': 2, 'read': 3, 'forget': 5}
 VALID_ACTIONS = {('no-op',), ('create',), ('update',), ('delete',), ('read',),
                  ('create', 'delete'), ('delete', 'create')}
+RESOURCE_ACTIONS = VALID_ACTIONS | {('forget',)}
 MAX_PLAN_BYTES = 64 * 1024 * 1024
 
 
@@ -111,7 +112,7 @@ def count(entries):
         if not isinstance(actions, list) or not all(isinstance(x, str) for x in actions):
             raise ValueError('invalid action')
         actions = tuple(actions)
-        if actions not in VALID_ACTIONS:
+        if actions not in RESOURCE_ACTIONS:
             raise ValueError('unsupported action')
         if actions == ('no-op',):
             continue
@@ -126,8 +127,8 @@ def count(entries):
 def render_section(title, counts, empty):
     if not counts:
         return [f'### {title}', '', empty, '']
-    out = [f'### {title}', '', '| Resource type | Create | Update | Delete | Read | Replace |',
-           '| --- | ---: | ---: | ---: | ---: | ---: |']
+    out = [f'### {title}', '', '| Resource type | ' + ' | '.join(HEADERS) + ' |',
+           '| --- | ' + ' | '.join('---:' for _ in HEADERS) + ' |']
     for kind in sorted(counts):
         out.append('| ' + kind + ' | ' + ' | '.join(str(x) for x in counts[kind]) + ' |')
     return out + ['']
@@ -163,7 +164,8 @@ def summarize(plan):
     drift = count(plan.get('resource_drift', []))
     outputs = count_outputs(plan.get('output_changes', {}))
     lines = ['## Terraform change overview', '',
-             'Resource values and identifiers are omitted. Replacement counts are also included in create and delete.', '']
+             'Resource values and identifiers are omitted. Replacement counts are also included in create and delete.',
+             'Forget counts remove state ownership without deleting cloud resources.', '']
     lines += render_section('Planned changes', planned, 'No planned resource changes.')
     lines += render_section('Observed drift', drift, 'No observed resource drift.')
     lines += render_section('Output changes', outputs, 'No output changes.')
