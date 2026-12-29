@@ -253,6 +253,73 @@ class ReaderFloorCLI(unittest.TestCase):
             os.umask(previous)
         self.assertEqual((self.root / "restrictive-proof.json").stat().st_mode & 0o777, 0o600)
 
+    def test_noncanonical_main_mounts_refuse_both_cli_stages(self):
+        aliases = ("/app/./data", "/app//data", "/app/other/../data", "/app/./config",
+                   "/app//config", "/app/../app/data", "//app/data", "/app/data/",
+                   "/app/config/", "app/data", "/tmp/./unrelated", "/tmp/unrelated\0")
+        for stage in ("verify-binding", "verify-instance"):
+            for path in aliases:
+                with self.subTest(stage=stage, path=path):
+                    self.setUp()
+                    if stage == "verify-instance":
+                        self.bind()
+                        spec = self.pod["spec"]
+                    else:
+                        spec = self.target["spec"]["template"]["spec"]
+                    spec["containers"][0]["volumeMounts"].append(dict(name="shadow", mountPath=path))
+                    spec["volumes"].append(dict(name="shadow", emptyDir={}))
+                    self.refused(stage)
+
+    def test_init_mount_aliases_refuse_both_cli_stages(self):
+        for stage in ("verify-binding", "verify-instance"):
+            for path in ("/app/./data", "/app//data", "/app/data/", "/app/other/../data"):
+                with self.subTest(stage=stage, path=path):
+                    self.setUp()
+                    if stage == "verify-instance":
+                        self.bind()
+                        spec = self.pod["spec"]
+                    else:
+                        spec = self.target["spec"]["template"]["spec"]
+                    spec["initContainers"][0]["volumeMounts"][0]["mountPath"] = path
+                    self.refused(stage)
+
+    def test_ordinary_canonical_main_mounts_remain_allowed(self):
+        for spec in (self.target["spec"]["template"]["spec"], self.deployment["spec"]["template"]["spec"], self.pod["spec"]):
+            for name, path in (("secrets", "/app/secrets"), ("tmp", "/tmp"), ("publisher-cache", "/app/cache")):
+                spec["containers"][0]["volumeMounts"].append(dict(name=name, mountPath=path))
+                spec["volumes"].append(dict(name=name, emptyDir={}))
+        self.bind()
+        self.good("verify-instance")
+
+    def test_native_report_requires_exactly_one_final_lf(self):
+        for label, frame in (
+            ("missing", lambda text: text),
+            ("two-final-lf", lambda text: text + "\n\n"),
+            ("leading-lf", lambda text: "\n" + text + "\n"),
+            ("interior-lf", lambda text: text.replace(",", ",\n", 1) + "\n"),
+            ("crlf", lambda text: text + "\r\n"),
+            ("space-after-final-lf", lambda text: text + "\n "),
+            ("second-object", lambda text: text + "{}\n"),
+        ):
+            with self.subTest(frame=label):
+                self.setUp()
+                self.bind()
+                self.summary_raw = frame(json.dumps(self.summary))
+                self.refused("verify-instance")
+
+    def test_incomplete_or_malformed_podlist_remaining_count_refused(self):
+        for remaining in (1, True, False, -1, "0", None):
+            with self.subTest(remaining=remaining):
+                self.setUp()
+                self.bind()
+                self.pods["metadata"] = {"continue": "", "remainingItemCount": remaining}
+                self.refused("verify-instance")
+
+    def test_complete_podlist_explicit_zero_remaining_allowed(self):
+        self.bind()
+        self.pods["metadata"] = {"continue": "", "remainingItemCount": 0}
+        self.good("verify-instance")
+
 
 if __name__ == "__main__":
     unittest.main()

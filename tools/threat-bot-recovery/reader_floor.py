@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import stat
 import sys
@@ -105,6 +106,12 @@ def named(items, name):
     return next(x for x in items if x["name"] == name)
 
 
+def mount_path(value):
+    require(isinstance(value, str) and value.startswith("/") and not value.startswith("//") and
+            "\0" not in value and posixpath.normpath(value) == value)
+    return value
+
+
 def pod_spec(spec, args, binding):
     require(spec.get("automountServiceAccountToken") is False)
     require(len(spec["containers"]) == 1 and len(spec["initContainers"]) == 1 and not spec.get("ephemeralContainers"))
@@ -120,7 +127,7 @@ def pod_spec(spec, args, binding):
     require(len(init["volumeMounts"]) == 2)
     for container in (main, init):
         mounts = container["volumeMounts"]
-        require(len({x["mountPath"] for x in mounts}) == len(mounts))
+        require(len({mount_path(x["mountPath"]) for x in mounts}) == len(mounts))
         for path, volume, readonly in (("/app/data", "data", False), ("/app/config", "config", True)):
             mount = next(x for x in mounts if x["mountPath"] == path)
             require(mount["name"] == volume and mount.get("readOnly", False) is readonly and
@@ -145,7 +152,9 @@ def timestamp(value):
 
 
 def report(raw, terminated, args, binding, record, pod_uid):
-    value = decode(raw.encode("utf-8"), MAX_REPORT)
+    encoded = raw.encode("utf-8")
+    require(len(encoded) <= MAX_REPORT and encoded.endswith(b"\n") and encoded.count(b"\n") == 1 and b"\r" not in encoded)
+    value = decode(encoded, MAX_REPORT)
     require(set(value) == REPORT_KEYS)
     expected = dict(contract=REPORT_CONTRACT, reader_capability=record["upstream"]["reader_protocols"][0],
                     status="observed", reason="observed_not_a_writable_permit", binary_revision=args.expected_source,
@@ -233,7 +242,9 @@ def verify(args):
     require(isinstance(config_meta["resourceVersion"], str) and config_meta["resourceVersion"])
     pods, _ = read(args.pods)
     require(pods["kind"] == "PodList" and pods["apiVersion"] == "v1" and type(pods["items"]) is list and len(pods["items"]) == 1)
-    require(not pods.get("metadata", {}).get("continue"))
+    listing = pods.get("metadata", {})
+    remaining = listing.get("remainingItemCount", 0)
+    require(not listing.get("continue") and type(remaining) is int and remaining == 0)
     pod = pods["items"][0]
     pod_meta = metadata(pod, "Pod", uid=True)
     selector = dep["spec"]["selector"]
