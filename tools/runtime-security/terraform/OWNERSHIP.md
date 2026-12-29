@@ -69,6 +69,39 @@ Keep the migration blocks until every managed installation has completed the
 handoff. Never use `state rm`, `state mv`, ad hoc role edits, ignored permission
 drift, or an alternate workflow identity as a substitute for reviewed plans.
 
+## Canonical controlled dispatch
+
+Use only Deploy Infrastructure with `environment=prod`, `action=apply`,
+`deployment_scope=scanner-iam-handoff`, and the exact reviewed `expected_revision`.
+The prepare step rejects schedules, plan-only requests, shared-only requests and
+an absent/mismatched revision for this scope. Normal deployments retain the
+existing generic prohibition on delete, forget and replacement.
+
+The shared saved plan must pass the exact handoff checker before and immediately
+at apply. It accepts exactly four reviewed forgets, two unchanged shared moves,
+and no other cloud or state-ownership changes. Each apply captures fresh private
+pre-write backend state in a runner-local file without overwriting an earlier
+attempt. These disposable runner copies are not a durable archive; retain the
+private backend versions/snapshots before dispatch as required above. No plan or
+raw state is published as an artifact, output, or log.
+
+Only after successful shared apply does the shared job pull fresh backend state
+and validate its two shared owners and absence of production owners. It emits a
+minimal receipt containing the source SHA, run ID, attempt, stage and private
+state digest. Production requires the successful originating job and matching
+same-run/source receipt, then validates the four exact imports both at plan and
+saved-plan apply boundaries. This is an attestation from the trusted shared job;
+production does not independently read the shared state and gains no shared
+backend access. The workflow's `production-changes` concurrency remains in force.
+After successful production apply it pulls fresh production state and verifies
+all four final owners locally against the receipt context.
+
+Any missing or stale receipt, partial import, unexpected no-op import, unrelated
+state move, duplicate backup, or failed final-state check stops the run. A retry
+at an uncertain stage requires inspecting both fresh states and preparing a new
+reviewed recovery change, never replaying the old handoff. The migration scope
+is deliberately unusable as a general exception to Terraform plan safety.
+
 ## Offline checks
 
 The normal CI and scanner PR checks run the identity, project-IAM, and Kubernetes

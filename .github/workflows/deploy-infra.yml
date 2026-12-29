@@ -27,12 +27,13 @@ on:
           - apply
         default: 'plan'
       deployment_scope:
-        description: 'Full roots, or the reviewed notifier image only (production dispatch).'
+        description: 'Full roots, notifier only, or the reviewed one-time scanner IAM ownership handoff.'
         required: true
         type: choice
         options:
           - full
           - notifier
+          - scanner-iam-handoff
         default: 'full'
       expected_revision:
         description: 'Optional exact main commit validated by CI; leave empty for a manual dispatch.'
@@ -89,7 +90,11 @@ jobs:
             fi
           fi
           deployment_scope="${INPUT_DEPLOYMENT_SCOPE:-full}"
-          case "$deployment_scope" in full|notifier) ;; *) echo '::error::Invalid deployment scope'; exit 1 ;; esac
+          case "$deployment_scope" in full|notifier|scanner-iam-handoff) ;; *) echo '::error::Invalid deployment scope'; exit 1 ;; esac
+          if [[ "$deployment_scope" == 'scanner-iam-handoff' && ( "$EVENT_NAME" != 'workflow_dispatch' || "$INPUT_ENV" != 'prod' || "$INPUT_ACTION" != 'apply' || -z "${EXPECTED_REVISION:-}" ) ]]; then
+            echo '::error::Scanner IAM handoff requires an explicit production apply dispatch at the reviewed revision'
+            exit 1
+          fi
           if [[ "$deployment_scope" == 'notifier' && ( "$EVENT_NAME" != 'workflow_dispatch' || "$INPUT_ENV" != 'prod' ) ]]; then
             echo '::error::Notifier scope requires a production dispatch'
             exit 1
@@ -203,6 +208,8 @@ jobs:
       contents: read
       id-token: write
     needs: prepare
+    outputs:
+      scanner_iam_receipt: ${{ steps.scanner_handoff_receipt.outputs.receipt }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -215,6 +222,7 @@ jobs:
         working-directory: terraform/environments/${{ matrix.environment }}
 
     env:
+      SCANNER_IAM_HANDOFF: ${{ needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' }}
       TF_VAR_adopt_shared_metadata_bindings: 'true'
       TF_VAR_feed_reader_runtime_identity_ready: ${{ vars.FEED_READER_RUNTIME_IDENTITY_READY == 'true' }}
       TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
@@ -539,7 +547,11 @@ jobs:
             echo '::error::Unable to inspect the shared Terraform plan safely'
             exit 1
           fi
-          python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared < "$TF_PLAN_JSON_FILE"
+          if [[ "${SCANNER_IAM_HANDOFF:-false}" == 'true' ]]; then
+            python3 "$GITHUB_WORKSPACE/tools/runtime-security/iam_handoff.py" shared "$TF_PLAN_JSON_FILE"
+          else
+            python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" --scope shared < "$TF_PLAN_JSON_FILE"
+          fi
 
       - name: Record read-only shared prerequisites
         if: steps.shared_plan_safety.outcome == 'success' && needs.prepare.outputs.deployment_scope == 'notifier'
@@ -548,6 +560,7 @@ jobs:
           echo 'Any shared drift remains unresolved private evidence; this run makes no shared apply or all-roots-clean claim.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Terraform Apply
+        id: apply
         if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.shared_plan_safety.outcome == 'success' && needs.prepare.outputs.deployment_scope != 'notifier'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -557,6 +570,17 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/require-current-main.sh"
           bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" shared
 
+      - name: Attest fresh shared scanner IAM ownership
+        id: scanner_handoff_receipt
+        if: needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' && steps.apply.outcome == 'success'
+        env:
+          SCANNER_IAM_SHARED_APPLY_OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          set -euo pipefail
+          umask 077
+          receipt=$(bash "$GITHUB_WORKSPACE/.github/scripts/inspect-scanner-iam-state.sh" shared)
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+
       - name: Remove confidential runner-local files
         if: always()
         run: |
@@ -565,6 +589,7 @@ jobs:
           TF_PLAN_STDERR_LOG="$RUNNER_TEMP/shared-plan-stderr.log"
           TF_PLAN_JSON_FILE="$RUNNER_TEMP/shared-plan.json"
           TF_PLAN_SHOW_LOG="$RUNNER_TEMP/shared-plan-show.log"
+          rm -f -- "$RUNNER_TEMP"/scanner-handoff-shared-*.tfstate "$RUNNER_TEMP"/scanner-handoff-shared-*.json "$RUNNER_TEMP"/scanner-handoff-shared-*.log
           rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/shared-apply.log" "$RUNNER_TEMP"/shared-apply-json.* "$RUNNER_TEMP"/shared-apply-stderr.* "$RUNNER_TEMP/private-plan-shared.json.gpg"
 
   # A trusted main dispatch is the sole owner's deployment decision.
@@ -583,6 +608,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      SCANNER_IAM_HANDOFF: ${{ needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' }}
+      SCANNER_IAM_SHARED_RECEIPT: ${{ needs.terraform.outputs.scanner_iam_receipt }}
+      SCANNER_IAM_SHARED_JOB_RESULT: ${{ needs.terraform.result }}
       TF_VAR_billing_account_id: ${{ secrets.TF_VAR_BILLING_ACCOUNT }}
       TF_VAR_billing_budget_id: ${{ vars.BILLING_BUDGET_ID }}
       TF_VAR_public_identity_prepared: ${{ vars.PUBLIC_IDENTITY_PREPARED == 'true' }}
@@ -831,13 +859,18 @@ jobs:
             echo '::error::Unable to inspect the production Terraform plan safely'
             exit 1
           fi
-          python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" < "$TF_PLAN_JSON_FILE"
+          if [[ "${SCANNER_IAM_HANDOFF:-false}" == 'true' ]]; then
+            printf '%s' "$SCANNER_IAM_SHARED_RECEIPT" > "$RUNNER_TEMP/scanner-iam-shared-receipt.json"
+            python3 "$GITHUB_WORKSPACE/tools/runtime-security/iam_handoff.py" prod-attested "$TF_PLAN_JSON_FILE" "$RUNNER_TEMP/scanner-iam-shared-receipt.json"
+          else
+            python3 "$GITHUB_WORKSPACE/.github/scripts/check-production-plan.py" < "$TF_PLAN_JSON_FILE"
+          fi
 
       - name: Check notifier plan scope
         id: notifier_plan
         if: steps.production_plan_safety.outcome == 'success'
         env:
-          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope }}
+          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' && 'full' || needs.prepare.outputs.deployment_scope }}
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/notifier-plan.py" --scope "$DEPLOYMENT_SCOPE" < "$TF_PLAN_JSON_FILE" >> "$GITHUB_OUTPUT"
@@ -896,11 +929,12 @@ jobs:
           esac
 
       - name: Terraform Apply
+        id: apply
         if: needs.prepare.outputs.is_apply == 'true' && steps.plan.outcome == 'success' && steps.production_plan_safety.outcome == 'success' && steps.notifier_plan.outcome == 'success' && steps.notifier_artifact.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           NOTIFIER_REQUIRED: ${{ steps.notifier_plan.outputs.required }}
-          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope }}
+          DEPLOYMENT_SCOPE: ${{ needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' && 'full' || needs.prepare.outputs.deployment_scope }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
@@ -915,6 +949,13 @@ jobs:
           fi
           bash "$GITHUB_WORKSPACE/.github/scripts/apply-terraform-plan.sh" prod
 
+      - name: Verify fresh production scanner IAM ownership
+        if: needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' && steps.apply.outcome == 'success'
+        run: |
+          set -euo pipefail
+          umask 077
+          bash "$GITHUB_WORKSPACE/.github/scripts/inspect-scanner-iam-state.sh" prod
+
       - name: Remove confidential runner-local files
         if: always()
         run: |
@@ -923,6 +964,7 @@ jobs:
           TF_PLAN_STDERR_LOG="$RUNNER_TEMP/prod-plan-stderr.log"
           TF_PLAN_JSON_FILE="$RUNNER_TEMP/prod-plan.json"
           TF_PLAN_SHOW_LOG="$RUNNER_TEMP/prod-plan-show.log"
+          rm -f -- "$RUNNER_TEMP"/scanner-handoff-prod-*.tfstate "$RUNNER_TEMP"/scanner-handoff-prod-*.json "$RUNNER_TEMP"/scanner-handoff-prod-*.log "$RUNNER_TEMP/scanner-iam-shared-receipt.json"
           rm -rf -- "$RUNNER_TEMP/notifier-promotion" "$RUNNER_TEMP/notifier-tools"
           rm -f -- "$RUNNER_TEMP/notifier-tool-setup.log"
           rm -f -- "$TF_PLAN_FILE" "$TF_PLAN_LOG" "$TF_PLAN_STDERR_LOG" "$TF_PLAN_JSON_FILE" "$TF_PLAN_SHOW_LOG" "$RUNNER_TEMP/prod-apply.log" "$RUNNER_TEMP"/prod-apply-json.* "$RUNNER_TEMP"/prod-apply-stderr.* "$RUNNER_TEMP/prod-drift.tfplan" "$RUNNER_TEMP/prod-drift.log" "$RUNNER_TEMP/private-plan-prod.json.gpg"

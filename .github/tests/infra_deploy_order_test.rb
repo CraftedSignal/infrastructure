@@ -84,6 +84,25 @@ class InfraDeployOrderTest < Minitest::Test
     end
   end
 
+  def test_scanner_handoff_requires_explicit_same_revision_production_apply
+    step = @jobs.fetch('prepare').fetch('steps').find { |entry| entry['name'] == 'Set deployment matrix' }
+    script = step.fetch('run')
+    commit = 'a' * 40
+    Tempfile.create('scanner-handoff-output') do |output|
+      env = {'GITHUB_SHA' => commit, 'EXPECTED_REVISION' => commit,
+             'EVENT_NAME' => 'workflow_dispatch', 'INPUT_ENV' => 'prod', 'INPUT_ACTION' => 'apply',
+             'INPUT_DEPLOYMENT_SCOPE' => 'scanner-iam-handoff', 'STATE_AUDIT_PREPARED' => 'true',
+             'STATE_BUCKET_PERMISSION_ALERT_VERIFIED' => 'true', 'SHARED_STATE_MIGRATED' => 'true',
+             'PROD_STATE_MIGRATED' => 'true', 'GITHUB_OUTPUT' => output.path}
+      _out, _err, status = Open3.capture3(env, 'bash', '-c', script)
+      assert status.success?, 'Explicit reviewed production handoff must be dispatchable'
+      [{'EXPECTED_REVISION' => ''}, {'INPUT_ENV' => 'shared'}, {'INPUT_ACTION' => 'plan'}, {'EVENT_NAME' => 'schedule'}].each do |bad|
+        _out, _err, status = Open3.capture3(env.merge(bad), 'bash', '-c', script)
+        refute status.success?, 'Handoff must not silently run outside exact production apply dispatch'
+      end
+    end
+  end
+
   def test_apply_inputs_do_not_allow_partial_shared_drift_exceptions
     inputs = (@workflow["on"] || @workflow[true]).fetch("workflow_dispatch").fetch("inputs")
     refute inputs.key?("allow_shared_drift")

@@ -14,7 +14,7 @@ class NotifierWorkflowTest < Minitest::Test
   end
   def test_scope_is_explicit_default_full_prod_only
     inputs = (@workflow['on'] || @workflow[true]).dig('workflow_dispatch', 'inputs')
-    assert_equal %w[full notifier], inputs.dig('deployment_scope', 'options')
+    assert_equal %w[full notifier scanner-iam-handoff], inputs.dig('deployment_scope', 'options')
     assert_equal 'full', inputs.dig('deployment_scope', 'default')
     matrix = step('prepare', 'Set deployment matrix')
     assert_includes matrix.fetch('run'), 'Notifier scope requires a production dispatch'
@@ -28,7 +28,7 @@ class NotifierWorkflowTest < Minitest::Test
     names = @jobs.dig('terraform-prod', 'steps').map { |s| s['name'] }
     gate = step('terraform-prod', 'Check notifier plan scope')
     assert_includes gate.fetch('run'), 'notifier-plan.py'
-    assert_equal '${{ needs.prepare.outputs.deployment_scope }}', gate.dig('env', 'DEPLOYMENT_SCOPE')
+    assert_equal "${{ needs.prepare.outputs.deployment_scope == 'scanner-iam-handoff' && 'full' || needs.prepare.outputs.deployment_scope }}", gate.dig('env', 'DEPLOYMENT_SCOPE')
     assert_operator names.index('Check notifier plan scope'), :<, names.index('Terraform Apply')
     assert_operator names.index('Verify notifier artifact and fresh scans'), :<, names.index('Terraform Apply')
     assert_includes step('terraform-prod', 'Terraform Apply').fetch('if'), "steps.notifier_artifact.outcome == 'success'"

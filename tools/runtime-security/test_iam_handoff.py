@@ -123,6 +123,33 @@ class HandoffTests(unittest.TestCase):
         shared = detached(); shared["values"]["root_module"]["resources"].pop()
         with self.assertRaises(handoff.Invalid): handoff.check_complete(shared, production())
 
+    def test_unexpected_noop_imports_and_moves_are_not_ownership_noops(self):
+        for extra in ({"importing": {"id": "projects/craftedsignal-shared/roles/runtimeArtifactInventory"}},
+                      {"previous_address": "google_project_iam_custom_role.unreviewed"}):
+            p = shared_plan()
+            item = {"address": "google_project_iam_custom_role.alias", "change": {"actions": ["no-op"], "before": {}, "after": {}}}
+            if "importing" in extra: item["change"].update(extra)
+            else: item.update(extra)
+            p["resource_changes"].append(item)
+            with self.subTest(extra=extra), self.assertRaises(handoff.Invalid): handoff.check_shared(p)
+
+    def test_same_run_receipt_requires_applied_shared_state_and_binds_source_run_attempt(self):
+        context = {"sha": "a" * 40, "run_id": "123456", "run_attempt": "1", "shared_result": "success", "apply_outcome": "success"}
+        receipt = handoff.create_receipt(detached(), context)
+        handoff.check_prod_attested(prod_plan(), receipt, context)
+        handoff.check_production_complete(production(), receipt, context)
+        self.assertNotIn("runtimeArtifactInventory", str(receipt))
+        self.assertNotIn(MEMBER, str(receipt))
+        for key, bad in (("sha", "b" * 40), ("run_id", "234567"), ("run_attempt", "2"), ("shared_result", "failure")):
+            altered = dict(context, **{key: bad})
+            with self.subTest(key=key), self.assertRaises(handoff.Invalid): handoff.check_prod_attested(prod_plan(), receipt, altered)
+        for outcome in ("failure", "skipped", ""):
+            with self.subTest(outcome=outcome), self.assertRaises(handoff.Invalid):
+                handoff.create_receipt(detached(), dict(context, apply_outcome=outcome))
+        bad = dict(receipt, stage="plan-only")
+        with self.assertRaises(handoff.Invalid): handoff.check_prod_attested(prod_plan(), bad, context)
+        with self.assertRaises(handoff.Invalid): handoff.check_production_complete(state({}), receipt, context)
+
     def test_unrelated_changes_are_not_implicitly_approved(self):
         p = prod_plan(); p["resource_changes"].append({"address": "google_storage_bucket.unrelated", "change": {"actions": ["update"], "before": {}, "after": {}}})
         with self.assertRaises(handoff.Invalid): handoff.check_prod(p, detached())
