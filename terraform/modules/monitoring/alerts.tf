@@ -2169,15 +2169,13 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
 
   conditions {
     display_name = "ti-bot container uptime absent for 10 min"
-    condition_absent {
-      filter   = "resource.type=\"k8s_container\" AND metric.type=\"kubernetes.io/container/uptime\" AND resource.labels.namespace_name=\"ti-bot\" AND resource.labels.container_name=\"ti-bot\""
-      duration = "600s"
-
-      aggregations {
-        alignment_period     = "300s"
-        per_series_aligner   = "ALIGN_MEAN"
-        cross_series_reducer = "REDUCE_SUM"
-      }
+    # A metric-absence condition forgets a series that has been silent for a
+    # day, so its incident closes while the bot is still down. This query stays
+    # true until the bot runs again.
+    condition_prometheus_query_language {
+      query               = "absent_over_time(kubernetes_io:container_uptime{monitored_resource=\"k8s_container\",namespace_name=\"ti-bot\",container_name=\"ti-bot\"}[10m])"
+      duration            = "0s"
+      evaluation_interval = "60s"
     }
   }
 
@@ -2185,6 +2183,11 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
 
   alert_strategy {
     auto_close = "3600s"
+
+    notification_channel_strategy {
+      notification_channel_names = local.critical_alert_channels
+      renotify_interval          = "${local.ti_bot_reminder_hours * 3600}s"
+    }
   }
 
   documentation {
@@ -2194,18 +2197,23 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
       **Environment:** ${var.environment}
       **Severity:** High
 
-      The Threat Bot collector has no running pods. This means
-      threat briefs are not being generated. Common causes on Spot nodes:
-      - Node preemption without successful reschedule
-      - OOM kill or application crash
-      - PVC mount failure after node migration
+      Threat Bot has no running pod, so the public feed gets no new briefs.
+      This message repeats every ${local.ti_bot_reminder_hours} hours until the bot runs again.
 
-      ### Investigation Steps
-      1. Check pod status: `kubectl get pods -n ti-bot`
-      2. Check events: `kubectl get events -n ti-bot --sort-by='.lastTimestamp'`
-      3. Check previous logs: `kubectl logs -n ti-bot -l app.kubernetes.io/name=ti-bot --previous`
-      4. Verify PVC is bound: `kubectl get pvc -n ti-bot`
-      5. Force reschedule if needed: `kubectl rollout restart deployment/ti-bot -n ti-bot`
+      ### What to do
+      1. See whether it is paused: `kubectl get deployment/ti-bot -n ti-bot`
+      2. **0 replicas:** a maintenance run paused it. `ti-bot-keeper` starts it again
+         within about 70 minutes, unless a longer pause was asked for or another pod
+         still uses the bot's disk. It says which:
+         `kubectl logs -n ti-bot deployment/ti-bot-keeper --tail=20`.
+         To start it now, first make sure no maintenance pod is running
+         (`kubectl get pods -n ti-bot`), then
+         `kubectl scale deployment/ti-bot -n ti-bot --replicas=1`.
+      3. **1 replica:** the pod cannot start or keep running.
+         - Events: `kubectl get events -n ti-bot --sort-by='.lastTimestamp'`
+         - Last crash: `kubectl logs -n ti-bot -l app.kubernetes.io/name=ti-bot --previous`
+         - Disk: `kubectl get pvc -n ti-bot`
+         - Then restart it: `kubectl rollout restart deployment/ti-bot -n ti-bot`
     EOT
     mime_type = "text/markdown"
   }
@@ -2433,43 +2441,51 @@ resource "google_monitoring_alert_policy" "ti_bot_unbriefed_cve" {
   }
 }
 
-# Alert: Threat Bot no new briefs published in 24h
-# Fires when no completed publication is logged for 24h, indicating
-# the pipeline is not producing actionable threat intelligence.
+# Alert: Threat Bot has stopped publishing
+# Covers a bot that runs but publishes nothing. From 15 to 31 December 2026 a
+# running bot published every 15 minutes at the median and never paused for more
+# than 2.7 hours, so 4 hours of silence means something is broken.
+locals {
+  ti_bot_silent_hours = 4
+  # An open feed outage is reported again this often.
+  ti_bot_reminder_hours = 4
+}
+
 resource "google_monitoring_alert_policy" "ti_bot_no_briefs" {
-  display_name = "TI-Bot No New Briefs in 24h (${var.environment})"
+  display_name = "TI-Bot No New Briefs in ${local.ti_bot_silent_hours}h (${var.environment})"
   project      = var.project_id
   combiner     = "OR"
 
   conditions {
-    display_name = "No bundle flush log in 24h"
-    condition_absent {
-      filter   = "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"ti-bot\" AND resource.labels.container_name=\"ti-bot\" AND metric.type=\"logging.googleapis.com/user/${google_logging_metric.ti_bot_bundle_flush.name}\""
-      duration = "84600s"
-
-      aggregations {
-        alignment_period     = "3600s"
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
-      }
+    display_name = "No completed publication in ${local.ti_bot_silent_hours}h"
+    condition_prometheus_query_language {
+      query               = "absent_over_time(logging_googleapis_com:user_${google_logging_metric.ti_bot_bundle_flush.name}{monitored_resource=\"k8s_container\"}[${local.ti_bot_silent_hours}h])"
+      duration            = "0s"
+      evaluation_interval = "300s"
     }
   }
 
-  notification_channels = length(var.notification_channels) > 0 ? var.notification_channels : [google_monitoring_notification_channel.slack.name]
+  notification_channels = local.critical_alert_channels
 
   alert_strategy {
-    auto_close = "86400s"
+    auto_close = "3600s"
+
+    notification_channel_strategy {
+      notification_channel_names = local.critical_alert_channels
+      renotify_interval          = "${local.ti_bot_reminder_hours * 3600}s"
+    }
   }
 
   documentation {
     content   = <<-EOT
-      ## Threat Bot No New Briefs in 24h
+      ## Threat Bot No New Briefs in ${local.ti_bot_silent_hours}h
 
       **Environment:** ${var.environment}
       **Severity:** High
 
-      Threat Bot has not published any new threat briefs in the last 24 hours.
-      This may indicate:
+      Threat Bot has not published anything for ${local.ti_bot_silent_hours} hours. This message repeats
+      every ${local.ti_bot_reminder_hours} hours until it publishes again. If "TI-Bot Unavailable" is open too,
+      start there. Otherwise the bot runs, and this may indicate:
       - All sources returning stale/duplicate content
       - Quality gate rejecting everything
       - LLM failures during brief assembly
