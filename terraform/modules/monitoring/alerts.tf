@@ -2173,7 +2173,7 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
     # day, so its incident closes while the bot is still down. This query stays
     # true until the bot runs again.
     condition_prometheus_query_language {
-      query               = "absent_over_time(kubernetes_io:container_uptime{monitored_resource=\"k8s_container\",namespace_name=\"ti-bot\",container_name=\"ti-bot\"}[10m])"
+      query               = local.ti_bot_down
       duration            = "0s"
       evaluation_interval = "60s"
     }
@@ -2203,11 +2203,11 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
       ### What to do
       1. See whether it is paused: `kubectl get deployment/ti-bot -n ti-bot`
       2. **0 replicas:** a maintenance run paused it. `ti-bot-keeper` starts it again
-         within about 70 minutes, unless a longer pause was asked for or another pod
-         still uses the bot's disk. It says which:
+         about an hour after the pause began, unless more time was asked for or
+         another job or pod in the namespace is unfinished. It says which:
          `kubectl logs -n ti-bot deployment/ti-bot-keeper --tail=20`.
-         To start it now, first make sure no maintenance pod is running
-         (`kubectl get pods -n ti-bot`), then
+         To start it now, first make sure no maintenance is running
+         (`kubectl get jobs,pods -n ti-bot`), then
          `kubectl scale deployment/ti-bot -n ti-bot --replicas=1`.
       3. **1 replica:** the pod cannot start or keep running.
          - Events: `kubectl get events -n ti-bot --sort-by='.lastTimestamp'`
@@ -2441,15 +2441,20 @@ resource "google_monitoring_alert_policy" "ti_bot_unbriefed_cve" {
   }
 }
 
-# Alert: Threat Bot has stopped publishing
-# Covers a bot that runs but publishes nothing. From 15 to 31 December 2026 a
-# running bot published every 15 minutes at the median and never paused for more
-# than 2.7 hours, so 4 hours of silence means something is broken.
 locals {
+  # Nothing has reported the bot's uptime for 10 minutes.
+  ti_bot_down = "absent_over_time(kubernetes_io:container_uptime{monitored_resource=\"k8s_container\",namespace_name=\"ti-bot\",container_name=\"ti-bot\"}[10m])"
+  # From 15 to 31 December 2026 a running bot published every 15 minutes at the
+  # median and never went longer than 2.7 hours without, so this is a fault.
   ti_bot_silent_hours = 4
   # An open feed outage is reported again this often.
   ti_bot_reminder_hours = 4
 }
+
+# Alert: Threat Bot runs but has stopped publishing
+# A stopped bot has its own alert, so this one waits until the bot has been
+# running for the last hour of the silence. That also gives a bot that was
+# paused for long an hour to publish again.
 
 resource "google_monitoring_alert_policy" "ti_bot_no_briefs" {
   display_name = "TI-Bot No New Briefs in ${local.ti_bot_silent_hours}h (${var.environment})"
@@ -2459,8 +2464,8 @@ resource "google_monitoring_alert_policy" "ti_bot_no_briefs" {
   conditions {
     display_name = "No completed publication in ${local.ti_bot_silent_hours}h"
     condition_prometheus_query_language {
-      query               = "absent_over_time(logging_googleapis_com:user_${google_logging_metric.ti_bot_bundle_flush.name}{monitored_resource=\"k8s_container\"}[${local.ti_bot_silent_hours}h])"
-      duration            = "0s"
+      query               = "absent_over_time(logging_googleapis_com:user_${google_logging_metric.ti_bot_bundle_flush.name}{monitored_resource=\"k8s_container\"}[${local.ti_bot_silent_hours - 1}h]) unless on() ${local.ti_bot_down}"
+      duration            = "3600s"
       evaluation_interval = "300s"
     }
   }
@@ -2483,9 +2488,8 @@ resource "google_monitoring_alert_policy" "ti_bot_no_briefs" {
       **Environment:** ${var.environment}
       **Severity:** High
 
-      Threat Bot has not published anything for ${local.ti_bot_silent_hours} hours. This message repeats
-      every ${local.ti_bot_reminder_hours} hours until it publishes again. If "TI-Bot Unavailable" is open too,
-      start there. Otherwise the bot runs, and this may indicate:
+      Threat Bot runs, but has not published anything for ${local.ti_bot_silent_hours} hours. This message
+      repeats every ${local.ti_bot_reminder_hours} hours until it publishes again. This may indicate:
       - All sources returning stale/duplicate content
       - Quality gate rejecting everything
       - LLM failures during brief assembly

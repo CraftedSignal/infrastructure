@@ -73,10 +73,19 @@ run "feed_outage_alerts_stay_open_and_repeat" {
   # 16 days before this threshold was chosen.
   assert {
     condition = (
-      endswith(google_monitoring_alert_policy.ti_bot_no_briefs.conditions[0].condition_prometheus_query_language[0].query, "[4h])") &&
+      strcontains(google_monitoring_alert_policy.ti_bot_no_briefs.conditions[0].condition_prometheus_query_language[0].query, "}[3h]) ") &&
+      google_monitoring_alert_policy.ti_bot_no_briefs.conditions[0].condition_prometheus_query_language[0].duration == "3600s" &&
       strcontains(google_monitoring_alert_policy.ti_bot_no_briefs.display_name, "4h")
     )
-    error_message = "A stopped feed must be reported within hours, and the title must state the real window."
+    error_message = "Silence must be reported after 4 hours: 3 in the query, 1 more in its duration, and all 4 in the title."
+  }
+
+  assert {
+    condition = endswith(
+      google_monitoring_alert_policy.ti_bot_no_briefs.conditions[0].condition_prometheus_query_language[0].query,
+      " unless on() ${google_monitoring_alert_policy.ti_bot_unavailable.conditions[0].condition_prometheus_query_language[0].query}"
+    )
+    error_message = "A stopped bot must raise one alert, not two."
   }
 
   assert {
