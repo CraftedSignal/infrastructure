@@ -61,3 +61,26 @@ jobs:
           ruby .github/tests/threat_bot_authority_test.rb
           ruby .github/tests/mirror_image_test.rb
           python3 -m unittest discover -s tools/threat-bot-recovery -p 'test_*.py'
+
+  keeper:
+    name: End a forgotten pause in a throwaway cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout candidate infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned Go for the cluster tool
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Run the keeper against a real Kubernetes API
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/kind" go install sigs.k8s.io/kind@v0.33.0
+          export PATH="$RUNNER_TEMP/kind:$PATH"
+          bash k8s/tests/threat-bot-keeper.sh

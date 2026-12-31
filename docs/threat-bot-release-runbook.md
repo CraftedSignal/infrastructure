@@ -248,6 +248,33 @@ key. Neither the repository rename nor a recovery operation is a key rotation.
 Changing an author display name does not authorize rewriting published IDs or
 existing public feed history.
 
+## Pausing Threat Bot
+
+Some maintenance needs the bot stopped, because SQLite allows one writer. With
+zero replicas the public feed stops too, so a pause has to end even when the
+person or script that started it cannot finish. `ti-bot-keeper` runs in the
+cluster and sees to that: it starts the bot again when a pause has lasted too long.
+
+| You need | Do this |
+| --- | --- |
+| Up to one hour | `kubectl scale deployment/ti-bot -n ti-bot --replicas=0`, and `--replicas=1` when done |
+| Longer, up to 24 hours | First ask for it, with a time in UTC: `kubectl annotate --overwrite deployment/ti-bot -n ti-bot craftedsignal.io/pause-until=2027-01-31T18:00:00Z`. Then scale to 0 |
+| Stopped until further notice | Also scale `deployment/ti-bot-keeper` to 0. Nothing starts the bot again then; afterwards set both back to 1 |
+
+- The keeper looks every five minutes. It never starts the bot while an unfinished
+  pod uses the bot's disk, so work inside a maintenance pod is safe. Ask for a
+  longer pause when a job has gaps between pods and may pass the hour.
+- It ignores a time it cannot read, and then the one-hour limit applies.
+- "TI-Bot Unavailable" opens about 10 minutes into a pause and repeats every four
+  hours until the bot runs.
+- To see what the keeper is waiting for:
+  `kubectl logs -n ti-bot deployment/ti-bot-keeper --tail=20`.
+
+An administrator installs or updates it with
+`bash k8s/admin/bootstrap-threat-bot-deployer-rbac.sh --execute`; merging alone does
+not. Its last log line then shows whether it can reach the cluster API:
+`could not check Threat Bot` means it cannot.
+
 ## Pre-deploy backup and offline restore test
 
 Follow [the disk durability procedure](threat-bot-data-durability.md) for the

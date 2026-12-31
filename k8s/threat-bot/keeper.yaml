@@ -1,0 +1,236 @@
+# Starts Threat Bot again when a maintenance pause is forgotten.
+#
+# Nothing publishes while the ti-bot Deployment has zero replicas, and nothing
+# else in the cluster sets it back. An administrator applies this file with
+# k8s/admin/bootstrap-threat-bot-deployer-rbac.sh; release CI cannot.
+# How to pause the bot: docs/threat-bot-release-runbook.md.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+automountServiceAccountToken: false
+---
+# It can read the bot, see which pods use its disk, and set its replica count.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [ti-bot]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [ti-bot]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ti-bot-keeper
+subjects:
+  - kind: ServiceAccount
+    name: ti-bot-keeper
+    namespace: ti-bot
+---
+# The Kubernetes API and nothing else: its Service address, and the control
+# plane range behind it in case the policy is enforced after translation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ti-bot-keeper-egress
+  namespace: ti-bot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ti-bot-keeper
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.8.0.1/32
+        - ipBlock:
+            cidr: 172.16.0.0/28
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+  labels:
+    app.kubernetes.io/name: ti-bot-keeper
+spec:
+  revisionHistoryLimit: 1
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ti-bot-keeper
+  template:
+    metadata:
+      labels:
+        # Not ti-bot: that label selects the bot's pod in release checks and
+        # opens public egress.
+        app.kubernetes.io/name: ti-bot-keeper
+    spec:
+      serviceAccountName: ti-bot-keeper
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keeper
+          # The recovery utility in tools/threat-bot-recovery/utility-record.json.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/python3
+            - -I
+            - -B
+            - -c
+            - |
+              """Start Threat Bot again when its pause has lasted too long.
+
+              A pause ends after --limit seconds, or at the time in the Deployment's
+              pause-until annotation, but never later than --longest seconds after it
+              began. The bot stays down while another pod uses its disk, because SQLite
+              allows one writer.
+              """
+              import argparse
+              import datetime as dt
+              import json
+              import os
+              import ssl
+              import sys
+              import time
+              import urllib.request
+
+              ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount/"
+              PAUSE_UNTIL = "craftedsignal.io/pause-until"
+
+
+              def log(severity, msg, **fields):
+                  print(json.dumps({"severity": severity, "msg": msg, **fields}), flush=True)
+
+
+              def read(name):
+                  with open(ACCOUNT + name) as file:
+                      return file.read()
+
+
+              def api(method, path, body=None):
+                  request = urllib.request.Request(
+                      "https://{KUBERNETES_SERVICE_HOST}:{KUBERNETES_SERVICE_PORT}".format(**os.environ)
+                      + path.format(namespace=read("namespace")),
+                      method=method,
+                      data=json.dumps(body).encode() if body else None,
+                      # The token is read every time because Kubernetes replaces it.
+                      headers={"Authorization": "Bearer " + read("token"), "Content-Type": "application/merge-patch+json"},
+                  )
+                  tls = ssl.create_default_context(cafile=ACCOUNT + "ca.crt")
+                  with urllib.request.urlopen(request, timeout=20, context=tls) as response:
+                      return json.load(response)
+
+
+              BOT = "/apis/apps/v1/namespaces/{namespace}/deployments/ti-bot"
+              PODS = "/api/v1/namespaces/{namespace}/pods"
+
+
+              def claims(pod_spec):
+                  volumes = pod_spec.get("volumes", [])
+                  return {v["persistentVolumeClaim"]["claimName"] for v in volumes if "persistentVolumeClaim" in v}
+
+
+              def check(pause, limit, longest):
+                  """Look at the bot once. Returns the pause to keep timing, or {} without one."""
+                  bot = api("GET", BOT)
+                  if bot["spec"]["replicas"]:
+                      if pause != {}:
+                          log("INFO", "Threat Bot is running")
+                      return {}
+                  now = dt.datetime.now(dt.timezone.utc)
+                  # Every scaling raises the generation, so a new pause gets a new clock.
+                  generation = bot["metadata"]["generation"]
+                  since = pause["since"] if pause and pause["generation"] == generation else now
+                  until, unreadable = since + limit, {}
+                  asked = bot["metadata"].get("annotations", {}).get(PAUSE_UNTIL)
+                  if asked:
+                      try:
+                          until = min(max(until, dt.datetime.fromisoformat(asked)), since + longest)
+                      except (TypeError, ValueError):  # not a time, or one without a zone
+                          unreadable = {"unreadable_pause_until": asked}
+                  current = {"generation": generation, "since": since, "until": until}
+                  if current != pause:
+                      log("INFO", "Threat Bot is paused", since=str(since), starts_again=str(until), **unreadable)
+                  if now < until:
+                      return current
+                  disk = claims(bot["spec"]["template"]["spec"])
+                  users = [
+                      pod["metadata"]["name"]
+                      for pod in api("GET", PODS)["items"]
+                      if pod["status"].get("phase") not in ("Succeeded", "Failed") and disk & claims(pod["spec"])
+                  ]
+                  if users:
+                      log("WARNING", "Threat Bot stays paused while another pod uses its disk", pods=users)
+                      return current
+                  api("PATCH", BOT + "/scale", {"spec": {"replicas": 1}})
+                  log("WARNING", "Threat Bot was paused for too long and has been started again", since=str(since))
+                  return current
+
+
+              def main():
+                  parser = argparse.ArgumentParser(description=__doc__)
+                  for name in ("--limit", "--longest", "--every"):
+                      parser.add_argument(name, type=int, required=True, metavar="SECONDS")
+                  args = parser.parse_args()
+                  pause, failures = None, 0
+                  while True:
+                      try:
+                          pause = check(pause, dt.timedelta(seconds=args.limit), dt.timedelta(seconds=args.longest))
+                          failures = 0
+                      except OSError as error:
+                          failures += 1
+                          log("WARNING", "could not check Threat Bot", error=str(error), failures=failures)
+                          if failures == 6:
+                              sys.exit("Stopping, because a restarted container raises an alert and a log line does not")
+                      time.sleep(args.every)
+
+
+              main()
+          args: ["--limit=3600", "--longest=86400", "--every=300"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 10Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 10Mi
+      nodeSelector:
+        cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
