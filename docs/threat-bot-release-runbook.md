@@ -263,7 +263,8 @@ cluster and sees to that: it starts the bot again when a pause has lasted too lo
 
 - The keeper looks every five minutes. It never starts the bot while any other job
   or pod in the `ti-bot` namespace is unfinished, so work inside a maintenance job
-  is safe however long it takes.
+  is safe however long it takes. Nothing holds the bot back between two jobs: ask
+  for more time if several of them may pass the hour.
 - It ignores a time it cannot read, and then the one-hour limit applies.
 - "TI-Bot Unavailable" opens about 15 minutes into a pause and repeats every four
   hours until the bot runs. Snooze it in Cloud Monitoring for a longer planned pause.

@@ -414,7 +414,7 @@ class InventoryTests(unittest.TestCase):
         pins = security.load_pins(root, config)
         reviewed = json.loads((root / "tools/threat-bot-recovery/utility-record.json").read_text())["image"]["reference"]
         repository = reviewed.split("@", 1)[0]
-        # The utility runs only during operator maintenance, so its absence is not a failure.
+        # Operators start the utility and the keeper by hand, so its absence is not a failure.
         self.assertEqual(pins[repository], {"image": reviewed, "required": False})
 
         def maintenance(image):

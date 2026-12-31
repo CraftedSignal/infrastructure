@@ -2201,15 +2201,17 @@ resource "google_monitoring_alert_policy" "ti_bot_unavailable" {
       This message repeats every ${local.ti_bot_reminder_hours} hours until the bot runs again.
 
       ### What to do
-      1. See whether it is paused: `kubectl get deployment/ti-bot -n ti-bot`
-      2. **0 replicas:** a maintenance run paused it. `ti-bot-keeper` starts it again
-         about an hour after the pause began, unless more time was asked for or
-         another job or pod in the namespace is unfinished. It says which:
+      1. See whether it is paused: `kubectl get deployments -n ti-bot`
+      2. **0 replicas for `ti-bot` and `ti-bot-keeper`:** both were stopped on purpose,
+         for example for a database restore. Ask whoever did it before you start either.
+      3. **0 replicas for `ti-bot` only:** a maintenance run paused it. `ti-bot-keeper`
+         starts it again about an hour after the pause began, unless more time was
+         asked for or another job or pod in the namespace is unfinished. It says which:
          `kubectl logs -n ti-bot deployment/ti-bot-keeper --tail=20`.
          To start it now, first make sure no maintenance is running
          (`kubectl get jobs,pods -n ti-bot`), then
          `kubectl scale deployment/ti-bot -n ti-bot --replicas=1`.
-      3. **1 replica:** the pod cannot start or keep running.
+      4. **1 replica:** the pod cannot start or keep running.
          - Events: `kubectl get events -n ti-bot --sort-by='.lastTimestamp'`
          - Last crash: `kubectl logs -n ti-bot -l app.kubernetes.io/name=ti-bot --previous`
          - Disk: `kubectl get pvc -n ti-bot`

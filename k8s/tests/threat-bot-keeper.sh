@@ -16,6 +16,7 @@
 #  11. an endless request keeps the bot paused
 #  12. it loses its access and nobody notices
 #  13. it may change more than the bot's replica count and its own clock
+#  14. applying the manifest again restarts a keeper that was stopped on purpose
 #
 # Needs kind, kubectl and a container runtime. Takes about two minutes.
 set -euo pipefail
@@ -85,6 +86,14 @@ YAML
 bot_disk='persistentVolumeClaim: {claimName: ti-bot-data}'
 other_disk='emptyDir: {}'
 
+# Applied the way k8s/admin/bootstrap-threat-bot-deployer-rbac.sh does it.
+apply_keeper() {
+  sed -e "s/namespace: ti-bot\$/namespace: $ns/" -e "s#$utility#$python_image#" \
+    -e "s#$control_plane#$api#" -e "s/port: 443\$/port: $api_port/" \
+    -e 's/--limit=3600/--limit=20/' -e 's/--longest=86400/--longest=45/' -e 's/--every=300/--every=1/' \
+    "$repo_root/k8s/threat-bot/keeper.yaml" |
+    kubectl apply --server-side --field-manager=craftedsignal-admin-bootstrap -f -
+}
 install() {
   sed "s/name: ti-bot\$/name: $ns/" "$repo_root/k8s/threat-bot/namespace.yaml" | kubectl apply -f -
   for file in limitrange resourcequota networkpolicy-default-deny pvc; do
@@ -102,10 +111,7 @@ spec:
     spec:
 $(pod_spec Always 100000 "$bot_disk" | sed 's/^/      /')
 YAML
-  sed -e "s/namespace: ti-bot\$/namespace: $ns/" -e "s#$utility#$python_image#" \
-    -e "s#$control_plane#$api#" -e "s/port: 443\$/port: $api_port/" \
-    -e 's/--limit=3600/--limit=20/' -e 's/--longest=86400/--longest=45/' -e 's/--every=300/--every=1/' \
-    "$repo_root/k8s/threat-bot/keeper.yaml" | kubectl apply -f -
+  apply_keeper
   k rollout status deployment/ti-bot --timeout=120s
   k rollout status deployment/ti-bot-keeper --timeout=120s
 }
@@ -219,6 +225,12 @@ case_broken() {
   k wait pod -l app.kubernetes.io/name=ti-bot-keeper --timeout=60s \
     --for=jsonpath='{.status.containerStatuses[0].restartCount}'=1 || fail "kept running without access and told nobody"
 }
+case_stopped() {
+  k scale deployment/ti-bot-keeper --replicas=0
+  apply_keeper
+  [[ $(k get deployment ti-bot-keeper -o jsonpath='{.spec.replicas}') == 0 ]] ||
+    fail "applying the manifest again restarted a stopped keeper"
+}
 case_permissions() {
   may() { k auth can-i "$@" --as="system:serviceaccount:$ns:ti-bot-keeper" 2>/dev/null || true; }
   while read -r want request; do
@@ -246,7 +258,7 @@ no delete jobs
 LIST
 }
 
-cases=(forgotten replaced pod job asked unreadable endless broken permissions)
+cases=(forgotten replaced pod job asked unreadable endless broken stopped permissions)
 pids=()
 for name in "${cases[@]}"; do
   ( ns="keeper-$name"; install; "case_$name" ) >"$work/$name.log" 2>&1 &
