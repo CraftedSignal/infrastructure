@@ -154,9 +154,9 @@ YAML
 }
 
 case_forgotten() {
-  generation=$(k get deployment ti-bot -o jsonpath='{.metadata.generation}')
   sleep 4
-  [[ $(k get deployment ti-bot -o jsonpath='{.metadata.generation}') == "$generation" ]] || fail "changed a running bot"
+  # A Deployment that nobody has changed since it was created is at generation 1.
+  [[ $(k get deployment ti-bot -o jsonpath='{.metadata.generation}') == 1 ]] || fail "changed a running bot"
   pause
   stays_paused 12 "cut a short pause off"
   # Straight back to zero: the keeper may never see the bot running in between.
