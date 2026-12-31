@@ -258,15 +258,15 @@ cluster and sees to that: it starts the bot again when a pause has lasted too lo
 | You need | Do this |
 | --- | --- |
 | Up to one hour | `kubectl scale deployment/ti-bot -n ti-bot --replicas=0`, and `--replicas=1` when done |
-| Longer, up to 24 hours | First ask for it, with a time in UTC: `kubectl annotate --overwrite deployment/ti-bot -n ti-bot craftedsignal.io/pause-until=2027-01-31T18:00:00Z`. Then scale to 0 |
-| Stopped until further notice | Also scale `deployment/ti-bot-keeper` to 0. Nothing starts the bot again then; afterwards set both back to 1 |
+| Longer, up to 24 hours | First ask for it, with a time in UTC: `kubectl annotate --overwrite deployment/ti-bot -n ti-bot craftedsignal.io/pause-until=2027-01-31T18:00:00Z`. Then scale to 0. When done, scale to 1 and withdraw the request, or it also stretches the next pause: `kubectl annotate deployment/ti-bot -n ti-bot craftedsignal.io/pause-until-` |
+| Stopped until further notice, or for a database restore | Scale `deployment/ti-bot-keeper` to 0 first, then the bot. Nothing starts the bot again until you set both back to 1 |
 
-- The keeper looks every five minutes. It never starts the bot while an unfinished
-  pod uses the bot's disk, so work inside a maintenance pod is safe. Ask for a
-  longer pause when a job has gaps between pods and may pass the hour.
+- The keeper looks every five minutes. It never starts the bot while any other job
+  or pod in the `ti-bot` namespace is unfinished, so work inside a maintenance job
+  is safe however long it takes.
 - It ignores a time it cannot read, and then the one-hour limit applies.
-- "TI-Bot Unavailable" opens about 10 minutes into a pause and repeats every four
-  hours until the bot runs.
+- "TI-Bot Unavailable" opens about 15 minutes into a pause and repeats every four
+  hours until the bot runs. Snooze it in Cloud Monitoring for a longer planned pause.
 - To see what the keeper is waiting for:
   `kubectl logs -n ti-bot deployment/ti-bot-keeper --tail=20`.
 
@@ -340,7 +340,9 @@ command, absent credentials and the network boundary. Never invoke `run`,
 in a restore drill. A synthetic local drill validates the procedure only; it
 does not prove the most recent production backup can be restored.
 
-During a real database restore, stop the existing writer and wait for termination first.
+During a real database restore, first [stop the keeper and then the existing
+writer](#pausing-threat-bot), and wait for termination. A keeper left running would
+start the old bot on the disk you are preserving.
 Restore to a new retained disk/claim, preserve the original, and change the claim
 binding only through a reviewed recovery change. Keep `/app/data`, UID/GID 1000,
 one replica and `Recreate`. Verify pending outbox/publication state before

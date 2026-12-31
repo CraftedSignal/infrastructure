@@ -11,7 +11,16 @@ metadata:
   namespace: ti-bot
 automountServiceAccountToken: false
 ---
-# It can read the bot, see which pods use its disk, and set its replica count.
+# When the current pause began. The keeper writes it here, so that the clock
+# keeps running when the keeper's own pod is replaced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+---
+# It can read the bot, see whether maintenance is unfinished, keep its clock,
+# and set the bot's replica count.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -27,7 +36,14 @@ rules:
     resourceNames: [ti-bot]
     verbs: [patch]
   - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [ti-bot-keeper]
+    verbs: [get, patch]
+  - apiGroups: [""]
     resources: [pods]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs]
     verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -44,8 +60,8 @@ subjects:
     name: ti-bot-keeper
     namespace: ti-bot
 ---
-# The Kubernetes API and nothing else: its Service address, and the control
-# plane range behind it in case the policy is enforced after translation.
+# The Kubernetes API and nothing else. Dataplane V2 checks the control plane's
+# own address, not the Service address in front of it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -59,8 +75,6 @@ spec:
     - Egress
   egress:
     - to:
-        - ipBlock:
-            cidr: 10.8.0.1/32
         - ipBlock:
             cidr: 172.16.0.0/28
       ports:
@@ -111,13 +125,15 @@ spec:
             - |
               """Start Threat Bot again when its pause has lasted too long.
 
-              A pause ends after --limit seconds, or at the time in the Deployment's
-              pause-until annotation, but never later than --longest seconds after it
-              began. The bot stays down while another pod uses its disk, because SQLite
-              allows one writer.
+              A pause ends --limit seconds after it began, or at the time in the
+              Deployment's pause-until annotation, but never later than --longest
+              seconds after it began. The bot stays down while any other job or pod in
+              its namespace is unfinished: that is maintenance, and SQLite allows one
+              writer.
               """
               import argparse
               import datetime as dt
+              import http.client
               import json
               import os
               import ssl
@@ -126,11 +142,10 @@ spec:
               import urllib.request
 
               ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount/"
-              PAUSE_UNTIL = "craftedsignal.io/pause-until"
-
-
-              def log(severity, msg, **fields):
-                  print(json.dumps({"severity": severity, "msg": msg, **fields}), flush=True)
+              BOT = "/apis/apps/v1/namespaces/{namespace}/deployments/ti-bot"
+              CLOCK = "/api/v1/namespaces/{namespace}/configmaps/ti-bot-keeper"
+              JOBS = "/apis/batch/v1/namespaces/{namespace}/jobs"
+              PODS = "/api/v1/namespaces/{namespace}/pods?labelSelector=app.kubernetes.io/name!=ti-bot-keeper"
 
 
               def read(name):
@@ -152,50 +167,42 @@ spec:
                       return json.load(response)
 
 
-              BOT = "/apis/apps/v1/namespaces/{namespace}/deployments/ti-bot"
-              PODS = "/api/v1/namespaces/{namespace}/pods"
+              def finished(job):
+                  conditions = job.get("status", {}).get("conditions", [])
+                  return any(c["type"] in ("Complete", "Failed") and c["status"] == "True" for c in conditions)
 
 
-              def claims(pod_spec):
-                  volumes = pod_spec.get("volumes", [])
-                  return {v["persistentVolumeClaim"]["claimName"] for v in volumes if "persistentVolumeClaim" in v}
-
-
-              def check(pause, limit, longest):
-                  """Look at the bot once. Returns the pause to keep timing, or {} without one."""
+              def check(limit, longest):
+                  """Look at the bot once, start it if its pause is over, and return what to log."""
                   bot = api("GET", BOT)
                   if bot["spec"]["replicas"]:
-                      if pause != {}:
-                          log("INFO", "Threat Bot is running")
-                      return {}
-                  now = dt.datetime.now(dt.timezone.utc)
+                      return {"severity": "INFO", "msg": "Threat Bot is running"}
                   # Every scaling raises the generation, so a new pause gets a new clock.
-                  generation = bot["metadata"]["generation"]
-                  since = pause["since"] if pause and pause["generation"] == generation else now
+                  pause = "{uid}/{generation}".format(**bot["metadata"])
+                  now = dt.datetime.now(dt.timezone.utc)
+                  clock = api("GET", CLOCK).get("data", {})
+                  if clock.get("pause") != pause:
+                      clock = {"pause": pause, "since": now.isoformat(timespec="seconds")}
+                      api("PATCH", CLOCK, {"data": clock})
+                  since = dt.datetime.fromisoformat(clock["since"])
                   until, unreadable = since + limit, {}
-                  asked = bot["metadata"].get("annotations", {}).get(PAUSE_UNTIL)
+                  asked = bot["metadata"].get("annotations", {}).get("craftedsignal.io/pause-until")
                   if asked:
                       try:
                           until = min(max(until, dt.datetime.fromisoformat(asked)), since + longest)
                       except (TypeError, ValueError):  # not a time, or one without a zone
                           unreadable = {"unreadable_pause_until": asked}
-                  current = {"generation": generation, "since": since, "until": until}
-                  if current != pause:
-                      log("INFO", "Threat Bot is paused", since=str(since), starts_again=str(until), **unreadable)
                   if now < until:
-                      return current
-                  disk = claims(bot["spec"]["template"]["spec"])
-                  users = [
-                      pod["metadata"]["name"]
-                      for pod in api("GET", PODS)["items"]
-                      if pod["status"].get("phase") not in ("Succeeded", "Failed") and disk & claims(pod["spec"])
-                  ]
-                  if users:
-                      log("WARNING", "Threat Bot stays paused while another pod uses its disk", pods=users)
-                      return current
+                      return {"severity": "INFO", "msg": "Threat Bot is paused", "since": clock["since"],
+                              "starts_again": until.isoformat(timespec="seconds"), **unreadable}
+                  jobs = [job for job in api("GET", JOBS)["items"] if not finished(job)]
+                  pods = [pod for pod in api("GET", PODS)["items"] if pod["status"].get("phase") not in ("Succeeded", "Failed")]
+                  if jobs or pods:
+                      return {"severity": "WARNING", "msg": "Threat Bot stays paused until these jobs and pods finish",
+                              "unfinished": [item["metadata"]["name"] for item in jobs + pods]}
                   api("PATCH", BOT + "/scale", {"spec": {"replicas": 1}})
-                  log("WARNING", "Threat Bot was paused for too long and has been started again", since=str(since))
-                  return current
+                  return {"severity": "WARNING", "msg": "Threat Bot was paused for too long and has been started again",
+                          "since": clock["since"], **unreadable}
 
 
               def main():
@@ -203,16 +210,19 @@ spec:
                   for name in ("--limit", "--longest", "--every"):
                       parser.add_argument(name, type=int, required=True, metavar="SECONDS")
                   args = parser.parse_args()
-                  pause, failures = None, 0
+                  last, failures = None, 0
                   while True:
                       try:
-                          pause = check(pause, dt.timedelta(seconds=args.limit), dt.timedelta(seconds=args.longest))
+                          state = check(dt.timedelta(seconds=args.limit), dt.timedelta(seconds=args.longest))
                           failures = 0
-                      except OSError as error:
+                      except (OSError, ValueError, http.client.HTTPException) as error:
+                          state = {"severity": "WARNING", "msg": "could not check Threat Bot", "error": str(error)}
                           failures += 1
-                          log("WARNING", "could not check Threat Bot", error=str(error), failures=failures)
-                          if failures == 6:
-                              sys.exit("Stopping, because a restarted container raises an alert and a log line does not")
+                      if state != last:  # so the last line is always the current state
+                          print(json.dumps(state), flush=True)
+                      last = state
+                      if failures == 6:
+                          sys.exit("Stopping: a restarted container raises an alert, and a log line does not")
                       time.sleep(args.every)
 
 
