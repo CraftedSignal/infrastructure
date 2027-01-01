@@ -38,8 +38,14 @@ cache. `/app/cache/publisher` uses a separate 512 MiB `emptyDir` under the read-
 runtime; cache loss is safe and does not touch the SQLite PVC. Configuration and
 image changes take effect through the reviewed release pin and explicit deployment.
 
-An administrator owns Namespace, StorageClass, network/resource boundaries and
-the namespace Role/RoleBinding. Validate that bootstrap with
+[`keeper.yaml`](keeper.yaml) starts the bot again when a maintenance pause is
+forgotten; see [how to pause the bot](../../docs/threat-bot-release-runbook.md#pausing-threat-bot).
+It can reach the Kubernetes API and nothing else, and can change only the bot's
+replica count and the ConfigMap that holds its own clock.
+`bash k8s/tests/threat-bot-keeper.sh` runs it in a throwaway cluster.
+
+An administrator owns Namespace, StorageClass, network/resource boundaries, the
+keeper and the namespace Role/RoleBinding. Validate that bootstrap with
 `bash k8s/admin/bootstrap-threat-bot-deployer-rbac.sh`; `--execute` explicitly applies it.
 Bootstrap the Role/RoleBinding before reducing the existing deploy IAM custom
 role to GKE discovery/connect only. Then verify the deploy identity can update

@@ -54,8 +54,10 @@ A successful snapshot operation alone does not verify application recovery.
 4. Run SQLite integrity checks. Verify expected cursors, pending drafts,
    approvals, and publishing state. Assess replay or duplicate-publishing risks
    before resuming external writes.
-5. During the approved cutover, stop the old writer, select the replacement
-   claim, start one writer, and verify readiness and processing.
+5. During the approved cutover, stop the
+   [keeper and then the old writer](threat-bot-release-runbook.md#pausing-threat-bot),
+   select the replacement claim, start one writer, and verify readiness and
+   processing. Then start the keeper again.
 6. Update Terraform's disk inputs and verify snapshots on the replacement.
    Retain the original disk until recovery is accepted.
 

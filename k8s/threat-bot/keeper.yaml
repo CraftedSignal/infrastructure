@@ -1,0 +1,247 @@
+# Starts Threat Bot again when a maintenance pause is forgotten.
+#
+# Nothing publishes while the ti-bot Deployment has zero replicas, and nothing
+# else in the cluster sets it back. An administrator applies this file with
+# k8s/admin/bootstrap-threat-bot-deployer-rbac.sh; release CI cannot.
+# How to pause the bot: docs/threat-bot-release-runbook.md.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+automountServiceAccountToken: false
+---
+# When the current pause began. The keeper writes it here, so that the clock
+# keeps running when the keeper's own pod is replaced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+---
+# It can read the bot, see whether maintenance is unfinished, keep its clock,
+# and set the bot's replica count.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [ti-bot]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [ti-bot]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [ti-bot-keeper]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ti-bot-keeper
+subjects:
+  - kind: ServiceAccount
+    name: ti-bot-keeper
+    namespace: ti-bot
+---
+# The Kubernetes API and nothing else. Dataplane V2 checks the control plane's
+# own address, not the Service address in front of it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ti-bot-keeper-egress
+  namespace: ti-bot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ti-bot-keeper
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 172.16.0.0/28
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ti-bot-keeper
+  namespace: ti-bot
+  labels:
+    app.kubernetes.io/name: ti-bot-keeper
+spec:
+  # No replicas here: applying this file again must not restart a keeper that was
+  # stopped on purpose, for example for a database restore.
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ti-bot-keeper
+  template:
+    metadata:
+      labels:
+        # Not ti-bot: that label selects the bot's pod in release checks and
+        # opens public egress.
+        app.kubernetes.io/name: ti-bot-keeper
+    spec:
+      serviceAccountName: ti-bot-keeper
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keeper
+          # The recovery utility in tools/threat-bot-recovery/utility-record.json.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot-restore-utility@sha256:734c5f7abec316cabe6a4a920c8f7d507ccb6d62474922f62e7780302f6c55a4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/python3
+            - -I
+            - -B
+            - -c
+            - |
+              """Start Threat Bot again when its pause has lasted too long.
+
+              A pause ends --limit seconds after it began, or at the time in the
+              Deployment's pause-until annotation, but never later than --longest
+              seconds after it began. The bot stays down while any other job or pod in
+              its namespace is unfinished: that is maintenance, and SQLite allows one
+              writer.
+              """
+              import argparse
+              import datetime as dt
+              import http.client
+              import json
+              import os
+              import ssl
+              import sys
+              import time
+              import urllib.request
+
+              ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount/"
+              BOT = "/apis/apps/v1/namespaces/{namespace}/deployments/ti-bot"
+              CLOCK = "/api/v1/namespaces/{namespace}/configmaps/ti-bot-keeper"
+              JOBS = "/apis/batch/v1/namespaces/{namespace}/jobs"
+              PODS = "/api/v1/namespaces/{namespace}/pods?labelSelector=app.kubernetes.io/name!=ti-bot-keeper"
+
+
+              def read(name):
+                  with open(ACCOUNT + name) as file:
+                      return file.read()
+
+
+              def api(method, path, body=None):
+                  request = urllib.request.Request(
+                      "https://{KUBERNETES_SERVICE_HOST}:{KUBERNETES_SERVICE_PORT}".format(**os.environ)
+                      + path.format(namespace=read("namespace")),
+                      method=method,
+                      data=json.dumps(body).encode() if body else None,
+                      # The token is read every time because Kubernetes replaces it.
+                      headers={"Authorization": "Bearer " + read("token"), "Content-Type": "application/merge-patch+json"},
+                  )
+                  tls = ssl.create_default_context(cafile=ACCOUNT + "ca.crt")
+                  with urllib.request.urlopen(request, timeout=20, context=tls) as response:
+                      return json.load(response)
+
+
+              def finished(job):
+                  conditions = job.get("status", {}).get("conditions", [])
+                  return any(c["type"] in ("Complete", "Failed") and c["status"] == "True" for c in conditions)
+
+
+              def check(limit, longest):
+                  """Look at the bot once, start it if its pause is over, and return what to log."""
+                  bot = api("GET", BOT)
+                  if bot["spec"]["replicas"]:
+                      return {"severity": "INFO", "msg": "Threat Bot is running"}
+                  # Every scaling raises the generation, so a new pause gets a new clock.
+                  pause = "{uid}/{generation}".format(**bot["metadata"])
+                  now = dt.datetime.now(dt.timezone.utc)
+                  clock = api("GET", CLOCK).get("data", {})
+                  if clock.get("pause") != pause:
+                      clock = {"pause": pause, "since": now.isoformat(timespec="seconds")}
+                      api("PATCH", CLOCK, {"data": clock})
+                  since = dt.datetime.fromisoformat(clock["since"])
+                  until, unreadable = since + limit, {}
+                  asked = bot["metadata"].get("annotations", {}).get("craftedsignal.io/pause-until")
+                  if asked:
+                      try:
+                          until = min(max(until, dt.datetime.fromisoformat(asked)), since + longest)
+                      except (TypeError, ValueError):  # not a time, or one without a zone
+                          unreadable = {"unreadable_pause_until": asked}
+                  if now < until:
+                      return {"severity": "INFO", "msg": "Threat Bot is paused", "since": clock["since"],
+                              "starts_again": until.isoformat(timespec="seconds"), **unreadable}
+                  jobs = [job for job in api("GET", JOBS)["items"] if not finished(job)]
+                  pods = [pod for pod in api("GET", PODS)["items"] if pod["status"].get("phase") not in ("Succeeded", "Failed")]
+                  if jobs or pods:
+                      return {"severity": "WARNING", "msg": "Threat Bot stays paused until these jobs and pods finish",
+                              "unfinished": [item["metadata"]["name"] for item in jobs + pods]}
+                  api("PATCH", BOT + "/scale", {"spec": {"replicas": 1}})
+                  return {"severity": "WARNING", "msg": "Threat Bot was paused for too long and has been started again",
+                          "since": clock["since"], **unreadable}
+
+
+              def main():
+                  parser = argparse.ArgumentParser(description=__doc__)
+                  for name in ("--limit", "--longest", "--every"):
+                      parser.add_argument(name, type=int, required=True, metavar="SECONDS")
+                  args = parser.parse_args()
+                  last, failures = None, 0
+                  while True:
+                      try:
+                          state = check(dt.timedelta(seconds=args.limit), dt.timedelta(seconds=args.longest))
+                          failures = 0
+                      except (OSError, ValueError, http.client.HTTPException) as error:
+                          state = {"severity": "WARNING", "msg": "could not check Threat Bot", "error": str(error)}
+                          failures += 1
+                      if state != last:  # so the last line is always the current state
+                          print(json.dumps(state), flush=True)
+                      last = state
+                      if failures == 6:
+                          sys.exit("Stopping: a restarted container raises an alert, and a log line does not")
+                      time.sleep(args.every)
+
+
+              main()
+          args: ["--limit=3600", "--longest=86400", "--every=300"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 10Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 10Mi
+      nodeSelector:
+        cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"

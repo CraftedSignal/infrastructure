@@ -202,9 +202,10 @@ pin until the cutover rollout completes; missing-image and digest-drift checks
 remain enforced. Persisted namespace and workload names remain `ti-bot`.
 
 The operator recovery utility is pinned through its reviewed record,
-`tools/threat-bot-recovery/utility-record.json`. It runs only during operator
-maintenance, so the pin is not required: its absence passes, the reviewed
-digest passes, and any other digest of that repository reports drift. Another
+`tools/threat-bot-recovery/utility-record.json`. It runs in maintenance Jobs and
+in `ti-bot-keeper`, which an administrator installs by hand, so the pin is not
+required: its absence passes, the reviewed digest passes, and any other digest of
+that repository reports drift. Another
 first-party image started by hand still reports a missing reviewed pin; give it
 a reviewed record and a pin here before running it across a scheduled scan.
 

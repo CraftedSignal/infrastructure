@@ -19,7 +19,7 @@ fi
 args=(--context "$expected_context" apply --server-side
   --field-manager=craftedsignal-admin-bootstrap)
 if [[ "$execute" != true ]]; then args+=(--dry-run=server); fi
-for file in namespace storageclass networkpolicy-default-deny networkpolicy-egress limitrange resourcequota; do
+for file in namespace storageclass networkpolicy-default-deny networkpolicy-egress limitrange resourcequota keeper; do
   args+=(--filename "$repo_root/k8s/threat-bot/$file.yaml")
 done
 args+=(--filename "$repo_root/k8s/rbac/threat-bot-deployer-role.yaml"

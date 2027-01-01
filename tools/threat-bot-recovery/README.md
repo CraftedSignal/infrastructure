@@ -11,6 +11,9 @@ new digest; the recipe does not promise identical build timestamps or bytes.
 Raw reports and production database material stay outside this repository.
 The runtime security scanner reads the record's image reference as the pin for
 this utility, so a Job that runs the recorded digest passes a scheduled scan.
+[`ti-bot-keeper`](../../k8s/threat-bot/keeper.yaml) runs the same image all the time.
+Change both files together, then apply the keeper again with
+`k8s/admin/bootstrap-threat-bot-deployer-rbac.sh`.
 
 Before execution, verify the one live writer, PVC/PV, quota, enforced Binary
 Authorization, utility attestation, and retained disk snapshots. Render the Job
