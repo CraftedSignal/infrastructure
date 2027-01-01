@@ -40,6 +40,15 @@ resource "google_storage_bucket" "bundles" {
   # A pruned object stays restorable for this long. Seven days is the
   # provider's default; it is pinned because pruning relies on it.
   soft_delete_policy { retention_duration_seconds = 604800 }
+  # Every site publication stores a full copy of the website. Only these copies
+  # may expire: a feed object of any age can still be referenced.
+  lifecycle_rule {
+    action { type = "Delete" }
+    condition {
+      age            = 7
+      matches_prefix = ["site-snapshots/"]
+    }
+  }
   labels = { environment = "prod", purpose = "threat-feed-encrypted-bundles" }
   lifecycle { prevent_destroy = true }
 }
