@@ -31,39 +31,6 @@ resource "google_artifact_registry_repository" "site" {
   repository_id = "feed-site"
   format        = "DOCKER"
   description   = "Immutable static threat feed images"
-
-  # Every publication pushes the complete site as a new tagged image. Cloud Run
-  # serves from its own copy, so the registry keeps what a rollback or the
-  # runtime scan can ask for. KEEP wins over DELETE.
-  cleanup_policy_dry_run = false
-
-  # Terraform pins the bootstrap image to create the service.
-  cleanup_policies {
-    id     = "keep-bootstrap"
-    action = "KEEP"
-    condition {
-      tag_state    = "TAGGED"
-      tag_prefixes = ["bootstrap-"]
-    }
-  }
-
-  # A publication is three versions: index, image and attestation.
-  cleanup_policies {
-    id     = "keep-recent"
-    action = "KEEP"
-    most_recent_versions {
-      keep_count = 60
-    }
-  }
-
-  cleanup_policies {
-    id     = "delete-old"
-    action = "DELETE"
-    condition {
-      tag_state  = "ANY"
-      older_than = "604800s" # 7 days
-    }
-  }
 }
 
 resource "google_artifact_registry_repository_iam_member" "publisher" {
