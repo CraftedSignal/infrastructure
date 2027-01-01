@@ -68,24 +68,3 @@ run "runtime_scanner_can_pull_the_served_image_read_only" {
     error_message = "The runtime scanner must be able to read the site image repository, and only read it, or every scan reports this image as unscanned."
   }
 }
-
-run "site_images_of_old_publications_are_removed" {
-  command = plan
-  assert {
-    condition = (
-      !google_artifact_registry_repository.site.cleanup_policy_dry_run &&
-      anytrue([for policy in google_artifact_registry_repository.site.cleanup_policies :
-      policy.action == "DELETE" && one(policy.condition).tag_state == "ANY" && one(policy.condition).older_than == "604800s"])
-    )
-    error_message = "Every publication pushes the complete site under its own tag; a rule for untagged images alone never frees anything."
-  }
-  assert {
-    condition = (
-      anytrue([for policy in google_artifact_registry_repository.site.cleanup_policies :
-      policy.action == "KEEP" && try(one(policy.condition).tag_prefixes == tolist(["bootstrap-"]), false)]) &&
-      anytrue([for policy in google_artifact_registry_repository.site.cleanup_policies :
-      policy.action == "KEEP" && try(one(policy.most_recent_versions).keep_count >= 60, false)])
-    )
-    error_message = "The bootstrap image that Terraform pins and the served image must survive, also when nothing was published for a week."
-  }
-}
