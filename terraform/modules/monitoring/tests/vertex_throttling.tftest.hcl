@@ -74,3 +74,34 @@ run "request_errors_alert_on_model_errors_not_on_one_client_cancel" {
     error_message = "The notification must say what a 499 is, and the policy must keep closing by itself."
   }
 }
+
+# A review model that thinks before it answers takes over a minute now and
+# then. The ways this could go wrong: one slow answer alerts again, because
+# Google keeps a series for each size of question and answer or because few
+# calls fill the window, or a model that is slow for everybody goes unreported,
+# also when it is so slow that only one answer arrives in five minutes, where
+# the bot gives up.
+run "latency_alerts_when_many_answers_are_slow" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for part in [
+        "histogram_quantile(0.75, sum by (le, location, model_user_id) (",
+        "sum by (location, model_user_id) (",
+        "latency_type=\"total\"}[30m]",
+        "> 60000) and (",
+        ">= 5)",
+      ] : strcontains(google_monitoring_alert_policy.vertex_ai_latency.conditions[0].condition_prometheus_query_language[0].query, part)
+    ])
+    error_message = "Alert when a quarter of at least five answers of one model take over 60 seconds, all sizes together."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.vertex_ai_latency.conditions[0].condition_prometheus_query_language[0].duration == "0s" &&
+      google_monitoring_alert_policy.vertex_ai_latency.conditions[0].condition_prometheus_query_language[0].evaluation_interval == "60s"
+    )
+    error_message = "The window is the waiting time; a further one would hide a slow model with few calls."
+  }
+}
