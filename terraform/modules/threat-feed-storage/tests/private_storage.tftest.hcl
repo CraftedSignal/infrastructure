@@ -20,9 +20,17 @@ run "immutable_feed_objects_are_private_and_prefix_scoped" {
       google_storage_bucket.bundles.uniform_bucket_level_access &&
       !google_storage_bucket.bundles.force_destroy &&
       google_storage_bucket.bundles.versioning[0].enabled &&
-      length(google_storage_bucket.bundles.lifecycle_rule) == 0
+      alltrue(flatten([for rule in google_storage_bucket.bundles.lifecycle_rule : [for condition in rule.condition : condition.matches_prefix == tolist(["site-snapshots/"])]]))
     )
     error_message = "Durable feed objects must stay private and cannot expire or be force-deleted."
+  }
+  assert {
+    condition = (
+      length(google_storage_bucket.bundles.lifecycle_rule) == 1 &&
+      one([for action in one(google_storage_bucket.bundles.lifecycle_rule).action : action.type]) == "Delete" &&
+      one([for condition in one(google_storage_bucket.bundles.lifecycle_rule).condition : condition.age]) == 7
+    )
+    error_message = "Site snapshots are full copies of the website for every publication; without an age limit the bucket grows by about 15 GiB a day."
   }
   assert {
     condition = (
@@ -159,7 +167,7 @@ run "publisher_prunes_only_feed_objects" {
     condition = (
       google_storage_bucket.bundles.soft_delete_policy[0].retention_duration_seconds >= 604800 &&
       google_storage_bucket.bundles.versioning[0].enabled &&
-      length(google_storage_bucket.bundles.lifecycle_rule) == 0
+      alltrue(flatten([for rule in google_storage_bucket.bundles.lifecycle_rule : [for condition in rule.condition : condition.matches_prefix == tolist(["site-snapshots/"])]]))
     )
     error_message = "A pruned object must stay restorable for at least seven days, and nothing but the reference-aware pruner may remove feed objects."
   }
