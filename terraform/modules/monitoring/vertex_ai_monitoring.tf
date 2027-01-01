@@ -140,29 +140,30 @@ resource "google_monitoring_alert_policy" "ti_bot_vertex_retry_exhausted" {
   }
 }
 
+locals {
+  vertex_latency       = "aiplatform_googleapis_com:publisher_online_serving_model_invocation_latencies"
+  vertex_latency_total = "{monitored_resource=\"aiplatform.googleapis.com/PublisherModel\", latency_type=\"total\"}"
+}
+
 resource "google_monitoring_alert_policy" "vertex_ai_latency" {
   project      = var.project_id
-  display_name = "Vertex AI publisher model p95 latency (${var.environment})"
+  display_name = "Vertex AI publisher model latency (${var.environment})"
   severity     = "WARNING"
   combiner     = "OR"
 
+  # A review model that thinks takes over a minute for 1.6% of its answers. The
+  # p95 of five minutes, which Google computes for each size of question and
+  # answer, was the slowest of a few answers and alerted on nearly each of them.
   conditions {
-    display_name = "Total model invocation p95 exceeds 60 seconds for 5 minutes"
+    display_name = "A quarter of the model invocations exceeds 60 seconds over 30 minutes"
 
-    condition_threshold {
-      filter          = <<-EOT
-        resource.type="aiplatform.googleapis.com/PublisherModel"
-        AND metric.type="aiplatform.googleapis.com/publisher/online_serving/model_invocation_latencies"
-        AND metric.labels.latency_type="total"
-      EOT
-      comparison      = "COMPARISON_GT"
-      threshold_value = 60000
-      duration        = "300s"
-
-      aggregations {
-        alignment_period   = "300s"
-        per_series_aligner = "ALIGN_PERCENTILE_95"
-      }
+    condition_prometheus_query_language {
+      query = join(" and ", [
+        "(histogram_quantile(0.75, sum by (le, location, model_user_id) (increase(${local.vertex_latency}_bucket${local.vertex_latency_total}[30m]))) > 60000)",
+        "(sum by (location, model_user_id) (increase(${local.vertex_latency}_count${local.vertex_latency_total}[30m])) >= 5)",
+      ])
+      duration            = "0s"
+      evaluation_interval = "60s"
     }
   }
 
@@ -175,7 +176,7 @@ resource "google_monitoring_alert_policy" "vertex_ai_latency" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Vertex AI publisher-model total invocation p95 latency exceeded 60 seconds. Check model, location, request type, and recent provider incidents in Cloud Monitoring and the Vertex AI Model observability dashboard."
+    content   = "At least a quarter of the invocations of one Vertex AI publisher model took over 60 seconds during 30 minutes, with five or more invocations. Check model, location, request type, and recent provider incidents in Cloud Monitoring and the Vertex AI Model observability dashboard."
   }
 }
 
