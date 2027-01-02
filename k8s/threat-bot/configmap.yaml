@@ -10,7 +10,7 @@ data:
     {
       "contract": "manual-editorial-floor-instance-v1",
       "database_path": "/app/data/data.db",
-      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:335c6fa559d1a7ba23117435b2878ddec60cea567caaee0545ff249f6f8e063f",
+      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:3fbce85c414b5ee5b2058b1dfe1fcc6ba6e5968b78bb9a34dc82bad49a77f8a2",
       "pvc_name": "ti-bot-data",
       "pvc_uid": "cad0a548-9ba0-427c-8405-f348823d5863"
     }
