@@ -175,7 +175,7 @@ locals {
           "iamcredentials.googleapis.com",
         ] : service => ["*"]
         }, {
-        "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository", "ArtifactRegistry.SetIamPolicy"]
+        "artifactregistry.googleapis.com" = ["ArtifactRegistry.GetRepository", "ArtifactRegistry.SetIamPolicy", "ArtifactRegistry.UpdateRepository"]
       })
     }
     # GetIamPolicy has no supported method/permission selector. Viewer is a

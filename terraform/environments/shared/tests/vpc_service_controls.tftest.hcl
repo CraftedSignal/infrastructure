@@ -152,9 +152,9 @@ run "production_perimeter_is_enforced_by_default" {
           ]) && alltrue([
           for operation in policy.ingress_to[0].operations :
           operation.service_name == "artifactregistry.googleapis.com" ? (
-            length(operation.method_selectors) == 2 &&
+            length(operation.method_selectors) == 3 &&
             toset([for selector in operation.method_selectors : selector.method]) == toset([
-              "ArtifactRegistry.GetRepository", "ArtifactRegistry.SetIamPolicy",
+              "ArtifactRegistry.GetRepository", "ArtifactRegistry.SetIamPolicy", "ArtifactRegistry.UpdateRepository",
               ]) && alltrue([for selector in operation.method_selectors :
               selector.permission == null || selector.permission == ""
             ])
@@ -167,7 +167,7 @@ run "production_perimeter_is_enforced_by_default" {
         ])
         if policy.title == "terraform-prod"
     ])])
-    error_message = "Both perimeter configurations must preserve the production Terraform authority and nine existing operations, and allow only the supported GetRepository and SetIamPolicy methods in the original Artifact Registry operation."
+    error_message = "Both perimeter configurations must preserve the production Terraform authority and nine existing operations, and allow only the supported GetRepository, SetIamPolicy and UpdateRepository methods in the original Artifact Registry operation."
   }
   assert {
     condition = alltrue([for configuration in [
