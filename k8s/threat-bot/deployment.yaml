@@ -144,8 +144,11 @@ spec:
             requests:
               cpu: 50m
               memory: 1Gi
+            # Publishing and the checks of waiting items are limited by the
+            # processor. The request stays low, so other workloads of the node
+            # come first.
             limits:
-              cpu: 500m
+              cpu: "1"
               memory: 1Gi
           volumeMounts:
             - name: config
