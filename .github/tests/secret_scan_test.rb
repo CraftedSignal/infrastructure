@@ -234,7 +234,7 @@ class SecretScanTest < Minitest::Test
   def test_anything_else_in_a_signed_commit_is_scanned
     armor = ["-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"]
     {
-      "quoted in the message" => ["", "#{armor[0]}\n\nHIDDENMARKER\n#{armor[1]}"],
+      "quoted in the message" => ["", "subject\ngpgsig #{armor[0]}\n \n HIDDENMARKER\n #{armor[1]}"],
       "text in the signature" => ["gpgsig #{armor[0]}\n \n wsFc\n key: HIDDENMARKER\n #{armor[1]}\n", "message"],
       "signature without an end" => ["gpgsig #{armor[0]}\n \n HIDDENMARKER\n", "message"],
       "text after the signature" => ["gpgsig #{armor[0]}\n \n wsFc\n #{armor[1]}\n HIDDENMARKER\n", "message"],

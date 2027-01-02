@@ -207,9 +207,9 @@ history scan all history reachable from the pushed commit. Deletions remain
 possible. Shallow clones must fetch their full history first.
 The scan reads Git objects directly, covering merge-resolution contents, deleted
 file versions, filenames, commit messages, and annotated-tag messages without
-checking out files or following repository symlinks. Only the signature of a
-commit is left out: it is random text, and one that looks like a key would block
-every later push, because its commit stays in the history.
+checking out files or following repository symlinks. Only the PGP or SSH
+signature of a commit is left out: it is random text, and one that looks like a
+key would block every later push, because its commit stays in the history.
 
 The guard blocks confidential artifact paths (plans, state, variable values,
 raw audit exports, internal operational records, and credential files), even
