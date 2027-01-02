@@ -5,7 +5,7 @@ metadata:
   namespace: ti-bot
   annotations:
     threat-bot.craftedsignal.io/source-repository: "CraftedSignal/threat-bot"
-    threat-bot.craftedsignal.io/source-revision: "6f310f31820463f6e727750062a879fceb24bf97"
+    threat-bot.craftedsignal.io/source-revision: "93bc6fd4b12cf3af869295a59453c6960f044377"
   labels:
     app.kubernetes.io/name: ti-bot
 spec:
@@ -21,9 +21,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ti-bot
-        app.kubernetes.io/version: "6f310f31820463f6e727750062a879fceb24bf97"
+        app.kubernetes.io/version: "93bc6fd4b12cf3af869295a59453c6960f044377"
       annotations:
-        threat-bot.craftedsignal.io/config-sha256: "f3167505f034c087b019e08d5b4a7ce6e1fe1227422617fc982dc3b95091f9f7"
+        threat-bot.craftedsignal.io/config-sha256: "eafc9ac6e041beb7b730fc963beb1a373d1b356a65cccf8ec7adb7df59d918b1"
     spec:
       serviceAccountName: ti-bot
       automountServiceAccountToken: false
@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: publication-reader-floor
-          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:dde1c443b28e806a056fad1e5ce741b26fe8beba4b70fb60182219f1a4c2899b
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:7759abdae60bc015349e50daabf5dac72ae4270485897b10aeee6e7798a6dfa4
           imagePullPolicy: IfNotPresent
           args:
             - publication-reader-floor
@@ -78,8 +78,8 @@ spec:
               readOnly: false
       containers:
         - name: ti-bot
-          # Source: CraftedSignal/threat-bot@6f310f31820463f6e727750062a879fceb24bf97. Digest-pinned release.
-          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:dde1c443b28e806a056fad1e5ce741b26fe8beba4b70fb60182219f1a4c2899b
+          # Source: CraftedSignal/threat-bot@93bc6fd4b12cf3af869295a59453c6960f044377. Digest-pinned release.
+          image: europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:7759abdae60bc015349e50daabf5dac72ae4270485897b10aeee6e7798a6dfa4
           imagePullPolicy: IfNotPresent
           args: ["-config=/app/config/config.yaml", "run"]
           securityContext:
