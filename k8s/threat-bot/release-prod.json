@@ -1,37 +1,37 @@
 {
-  "config_sha256": "336428155eb3ece75efc4c3c81c45bb6e56bbabd4b7bde94356a470963ffc195",
+  "config_sha256": "3557f8b717e578075ac68cd9877369fcd56a4124f75d97e3f726fdf430e1f586",
   "configuration": {
     "path": "k8s/threat-bot/configmap.yaml",
     "repository": "CraftedSignal/infrastructure",
-    "revision": "0ce5b43539ce5a46df2635876cd590137d422182"
+    "revision": "7099036b71b05e35363827d0d40076242ec6457d"
   },
   "image": {
-    "digest": "sha256:de00bf3a2e7235e77952ca94f3b3f714fa75b86d5a0af32e98b6c08e97cb2bcc",
+    "digest": "sha256:3aad2f4dfe6dbe0bb544e2885d79c31ec4dc3694084c6de8abe26df8f71689c7",
     "repository": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot"
   },
   "note": "Git records deployment intent. Confirm workflow rollout success and running pod digest before claiming live deployment.",
   "schema_version": 2,
   "source": {
     "repository": "CraftedSignal/threat-bot",
-    "sha": "24b7c352c060eb27d330ea38d41b9cd35ae8b6f7"
+    "sha": "f49b196cabf8ca7c8da669b3fca20d7c27b9eb39"
   },
   "status": "desired-manifest",
   "upstream": {
-    "image": "ghcr.io/craftedsignal/threat-bot@sha256:de00bf3a2e7235e77952ca94f3b3f714fa75b86d5a0af32e98b6c08e97cb2bcc",
-    "image_digest": "sha256:de00bf3a2e7235e77952ca94f3b3f714fa75b86d5a0af32e98b6c08e97cb2bcc",
+    "image": "ghcr.io/craftedsignal/threat-bot@sha256:3aad2f4dfe6dbe0bb544e2885d79c31ec4dc3694084c6de8abe26df8f71689c7",
+    "image_digest": "sha256:3aad2f4dfe6dbe0bb544e2885d79c31ec4dc3694084c6de8abe26df8f71689c7",
     "platform": "linux/amd64",
     "reader_protocols": [
       "manual-editorial-publication-v1"
     ],
     "repository": "CraftedSignal/threat-bot",
-    "revision": "24b7c352c060eb27d330ea38d41b9cd35ae8b6f7",
+    "revision": "f49b196cabf8ca7c8da669b3fca20d7c27b9eb39",
     "schema_version": 2,
-    "version": "v0.14.55",
+    "version": "v0.14.56",
     "workflow": ".github/workflows/release.yml"
   },
   "validator": {
     "repository": "CraftedSignal/infrastructure",
-    "run_id": "53245469569",
-    "sha": "ee25f93785c72bd0f209c8b162391d05ad380149"
+    "run_id": "53258936212",
+    "sha": "8f24b256d2b2fd08056dae0c1810f61322ffb623"
   }
 }
