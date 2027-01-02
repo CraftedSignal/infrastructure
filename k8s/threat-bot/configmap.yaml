@@ -48,6 +48,9 @@ data:
       repo_slug: CraftedSignal/threat-feed
       object_bucket: craftedsignal-prod-threat-feed-bundles
       object_prefix: objects/sha256
+      # Delete a stored file once nothing has referenced it for a week. The
+      # bucket keeps a deleted file restorable for seven more days.
+      object_retention: 168h
       site_url: https://feed.craftedsignal.io
       branch: main
       author_name: threat-bot

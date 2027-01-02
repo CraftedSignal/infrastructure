@@ -82,6 +82,9 @@ assert_equal(config.dig("publish", "repo_slug"), "CraftedSignal/threat-feed", "e
 # GitHub's size quota and stopped the feed on 2026-12-11.
 assert_equal(config.dig("publish", "object_bucket"), "craftedsignal-prod-threat-feed-bundles", "feed payloads stay out of Git history")
 assert_equal(config.dig("publish", "object_prefix"), "objects/sha256", "feed payload object prefix")
+# Every publication stores the changed monthly files again. Without a retention
+# nothing removes the old copies. A week outlasts every reader of the feed.
+assert_equal(config.dig("publish", "object_retention"), "168h", "feed payloads nothing references any more are removed")
 assert_equal(config.dig("publish", "branch"), "main", "explicit publication branch")
 assert_equal(config.dig("publish", "author_name"), "threat-bot", "canonical commit author")
 assert_equal(config.dig("publish", "author_email"), "threat-bot@users.noreply.github.com", "explicit neutral commit email")
