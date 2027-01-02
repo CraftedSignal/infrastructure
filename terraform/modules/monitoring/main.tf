@@ -21,10 +21,11 @@ locals {
   # so every image push logs a few. There is no principal whose access could
   # be corrected. This narrows the alert only; retention uses the filter above.
   audit_access_denied_anonymous_registry_read_filter = trimspace(file("${path.module}/filters/audit_access_denied_anonymous_registry_read.filter"))
-  # A read of one threat-feed object that carries no identity and is stopped by
-  # the service perimeter. The feed repository records the object links, so
-  # link scanners and readers without credentials request them. There is no
-  # principal whose access could be corrected. Reads of any other bucket and
+  # A read of one threat-feed object, or a listing of the feed bucket, that
+  # carries no identity and is stopped by the service perimeter. The feed
+  # repository records the object links, so link scanners and readers without
+  # credentials request them, and bucket scanners try the bucket they name.
+  # There is no principal whose access could be corrected. Any other bucket and
   # every other method still alert. This narrows the alert only; retention
   # uses the first filter above. Empty without a feed bucket.
   audit_access_denied_anonymous_feed_object_read_clause = var.threat_feed_bundle_bucket == "" ? "" : "\nAND NOT ${trimspace(templatefile("${path.module}/filters/audit_access_denied_anonymous_feed_object_read.filter.tftpl", { bucket = var.threat_feed_bundle_bucket }))}"
