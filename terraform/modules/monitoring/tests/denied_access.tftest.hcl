@@ -88,7 +88,7 @@ run "only_the_managed_gmp_webhook_cleanup_denial_is_excluded_from_alerts" {
   }
 }
 
-run "identity_less_feed_object_reads_are_excluded_from_alerts" {
+run "identity_less_feed_reads_and_listings_are_excluded_from_alerts" {
   command = plan
 
   variables {
@@ -98,9 +98,9 @@ run "identity_less_feed_object_reads_are_excluded_from_alerts" {
   assert {
     condition = strcontains(
       google_monitoring_alert_policy.audit_access_denied.conditions[0].condition_matched_log[0].filter,
-      "AND NOT (\n  LOG_ID(\"cloudaudit.googleapis.com/policy\")\n  AND protoPayload.serviceName=\"storage.googleapis.com\"\n  AND protoPayload.methodName=\"google.storage.objects.get\"\n  AND protoPayload.metadata.resourceNames:\"projects/_/buckets/craftedsignal-test-threat-feed-bundles/objects/\"\n  AND NOT protoPayload.authenticationInfo.principalEmail:*\n  AND NOT protoPayload.authenticationInfo.principalSubject:*\n)"
+      "AND NOT (\n  LOG_ID(\"cloudaudit.googleapis.com/policy\")\n  AND protoPayload.serviceName=\"storage.googleapis.com\"\n  AND (\n    (protoPayload.methodName=\"google.storage.objects.get\" AND protoPayload.metadata.resourceNames:\"projects/_/buckets/craftedsignal-test-threat-feed-bundles/objects/\")\n    OR (protoPayload.methodName=\"google.storage.objects.list\" AND protoPayload.metadata.resourceNames=\"projects/_/buckets/craftedsignal-test-threat-feed-bundles\")\n  )\n  AND NOT protoPayload.authenticationInfo.principalEmail:*\n  AND NOT protoPayload.authenticationInfo.principalSubject:*\n)"
     )
-    error_message = "The alert must exclude only perimeter-denied reads of feed objects that carry neither a principal email nor a principal subject."
+    error_message = "The alert must exclude only perimeter-denied reads of feed objects and listings of the feed bucket that carry neither a principal email nor a principal subject."
   }
 
   assert {
