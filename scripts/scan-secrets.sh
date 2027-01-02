@@ -86,6 +86,9 @@ git -C "$root" rev-list "${object_args[@]}" > "$scan_dir/ids" 2> "$scan_dir/scan
 if ! python3 -I - "$root" "$scan_dir/ids" "$scan_dir/objects" <<'OBJECTS'
 import pathlib, re, subprocess, sys, tarfile
 repository, ids, destination = sys.argv[1:]
+# GitHub signs every merge. A signature is random text that can look like a key,
+# and its commit stays in the history. Only a whole armored block is left out.
+signature = re.compile(rb'\ngpgsig -----BEGIN (PGP|SSH) SIGNATURE-----(?:\n [A-Za-z0-9+/=]*)*\n -----END \1 SIGNATURE-----(?=\n|$)')
 process = subprocess.Popen(['git', '-c', 'core.fsmonitor=false', '-C', repository, 'cat-file', '--batch'],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 try:
@@ -115,6 +118,9 @@ try:
                     pass
             if archive:
                 raise ValueError()
+        if header[1] == b'commit':
+            headers, blank, message = data.partition(b'\n\n')
+            data = signature.sub(b'', headers) + blank + message
         if header[1] == b'tree':
             pos = 0; names = []
             width = len(oid) // 2
