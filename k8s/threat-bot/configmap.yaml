@@ -10,7 +10,7 @@ data:
     {
       "contract": "manual-editorial-floor-instance-v1",
       "database_path": "/app/data/data.db",
-      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:fcec5f440573f00c65442969e7430cecb6397513f4980a8dcf2967540aace02d",
+      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:1313ff92295d9e0f14233e181361b998be215da9e854cc1d2a82009cd6026f48",
       "pvc_name": "ti-bot-data",
       "pvc_uid": "cad0a548-9ba0-427c-8405-f348823d5863"
     }
@@ -20,7 +20,13 @@ data:
 
     llm:
       provider: vertexai
-      model: gemini-3.1-flash-lite
+      # Chosen in a benchmark on 26 December reports (2027-01-01). It thinks
+      # longer when it checks a long brief, and when it writes rules.
+      model: gemini-3.5-flash-lite
+      deep_thinking: true
+      # Scores new items. 3.5 Flash-Lite scores lower: with the same threshold
+      # about a fifth fewer reports would get in.
+      fast_model: gemini-3.1-flash-lite
       grounding_review_model: gemini-3.5-flash
       project: craftedsignal-prod
       location: eu
