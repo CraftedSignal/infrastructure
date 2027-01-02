@@ -40,7 +40,7 @@ spec:
         cloud.google.com/compute-class: "craftedsignal-confidential-sev-ondemand"
       containers:
         - name: schema-default
-          image: temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754
+          image: temporalio/admin-tools:1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -64,7 +64,7 @@ spec:
               set -eux
               temporal-sql-tool update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
         - name: schema-visibility
-          image: temporalio/admin-tools:1.32.2@sha256:4a95866efba29d7e17ab012df5232795e8b0ad0f7d5f9d1ec4df321f7792a754
+          image: temporalio/admin-tools:1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
