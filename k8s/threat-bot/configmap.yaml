@@ -35,6 +35,8 @@ data:
         bucket: craftedsignal-prod-ti-bot-batch
         poll_interval: 30s
         max_wait: 15m
+        # Also for a single request: half the price for a few minutes of waiting.
+        min_prompts: 1
 
     github:
       app_id: 2898077
