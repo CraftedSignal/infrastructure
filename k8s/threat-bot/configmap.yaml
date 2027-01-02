@@ -10,7 +10,7 @@ data:
     {
       "contract": "manual-editorial-floor-instance-v1",
       "database_path": "/app/data/data.db",
-      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:1313ff92295d9e0f14233e181361b998be215da9e854cc1d2a82009cd6026f48",
+      "expected_image": "europe-west1-docker.pkg.dev/craftedsignal-shared/craftedsignal/threat-bot@sha256:de00bf3a2e7235e77952ca94f3b3f714fa75b86d5a0af32e98b6c08e97cb2bcc",
       "pvc_name": "ti-bot-data",
       "pvc_uid": "cad0a548-9ba0-427c-8405-f348823d5863"
     }
@@ -35,6 +35,8 @@ data:
         bucket: craftedsignal-prod-ti-bot-batch
         poll_interval: 30s
         max_wait: 15m
+        # Also for a single request: half the price for a few minutes of waiting.
+        min_prompts: 1
 
     github:
       app_id: 2898077
