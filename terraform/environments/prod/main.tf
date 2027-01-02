@@ -238,13 +238,14 @@ module "platform" {
     maintenance_recurrence       = "FREQ=WEEKLY;BYDAY=SA,SU"
   }
 
-  # Keep two vCPUs: 14-day production data showed repeated burst saturation
-  # that makes a one-vCPU tier unsafe for Temporal and application latency.
+  # One vCPU: over the 40 days to 2027-01-02 no minute used more than 40% of
+  # two, and the average was 8%. Keep at least 6 GiB: the default connection
+  # limit follows the memory, 200 from 6 GiB but only 100 below.
   cloudsql = {
     instance_name             = "craftedsignal-prod"
     database_version          = "POSTGRES_15"
     ssl_mode                  = "ENCRYPTED_ONLY"
-    tier                      = "db-custom-2-7680"
+    tier                      = "db-custom-1-6144"
     availability_type         = "ZONAL"
     disk_size                 = 20
     disk_autoresize_limit     = 500
@@ -788,7 +789,8 @@ resource "kubernetes_secret_v1" "app_config" {
           application_name         = "craftedsignal-app"
           # Raise the per-process pool from the previous 1/0 settings. With
           # maxReplicas=4 app + maxReplicas=3 worker pods the theoretical peak
-          # is 7*15=105 connections, well within a db-custom-2-7680 default.
+          # is 7*15=105 connections. Temporal holds about 25 more. The
+          # db-custom-1-6144 default is 200.
           # Idle equals open so the pool stays full after warm-up: a Cloud SQL
           # IAM login takes 0.6-1 s and runs inside whichever query needs the
           # connection, which is what most slow-query warnings were.
