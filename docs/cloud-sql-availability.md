@@ -1,10 +1,10 @@
 # Production Cloud SQL availability
 
 Production uses one PostgreSQL Enterprise instance in `europe-west1` for the
-application and Temporal. As observed on 2026-11-30, it has 2 vCPUs, 7.5 GiB
-RAM, 20 GiB SSD, zonal availability, automated backups, point-in-time recovery,
-and 30 retained backups. A zonal outage can interrupt both services. Backup
-success alone does not prove that a restore will work.
+application and Temporal. It is configured with 1 vCPU, 6 GiB RAM, 20 GiB SSD,
+zonal availability, automated backups, point-in-time recovery, and 30 retained
+backups. A zonal outage can interrupt both services. Backup success alone does
+not prove that a restore will work.
 
 ## Regional availability proposal
 
@@ -25,16 +25,17 @@ this proposal. Until the change is deployed, production remains zonal.
 ### Estimated cost
 
 On 2026-11-30, Google Cloud's public Cloud Billing SKU catalog listed these
-on-demand USD rates for the current configuration in `europe-west1`:
+on-demand USD rates in `europe-west1`. The totals are for the current
+configuration:
 
 | Component | Zonal | Regional HA |
 | --- | ---: | ---: |
 | vCPU, per hour | $0.0413 per vCPU | $0.0826 per vCPU |
 | RAM, per GiB-hour | $0.007 | $0.014 |
 | SSD, per GiB-month | $0.17 | $0.34 |
-| Estimated total, 730 hours and 20 GiB | $102.02/month | $204.05/month |
+| Estimated total, 730 hours and 20 GiB | $64.21/month | $128.42/month |
 
-The estimated increase is **$102.02/month**, or about $1,224/year, for the
+The estimated increase is **$64.21/month**, or about $771/year, for the
 listed compute and storage only. Actual billed amounts depend on the number of
 hours, disk growth, contract prices, currency, taxes, backups, networking and
 other charges. Check [current Cloud SQL pricing](https://cloud.google.com/sql/pricing)
