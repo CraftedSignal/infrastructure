@@ -203,6 +203,51 @@ class SecretScanTest < Minitest::Test
     end
   end
 
+  # A commit on top of parent with these extra header lines.
+  def raw_commit(repository, parent, header, message)
+    person = "Header Marker <test@example.invalid> 1798916086 +0100"
+    content = "tree #{git(repository, "rev-parse", "#{parent}^{tree}")}\nparent #{parent}\n" \
+              "author #{person}\ncommitter #{person}\n#{header}\n#{message}\n"
+    stdout, stderr, status = Open3.capture3("git", "-C", repository, "hash-object", "-t", "commit", "-w", "--stdin", stdin_data: content)
+    raise stderr unless status.success?
+
+    stdout.strip
+  end
+
+  # GitHub signs every merge, and a signature is random text. On 2 January 2027
+  # one looked like a key for Box. Its commit stays in the history, so no pull
+  # request could pass any more and nothing could be deployed.
+  def test_signature_of_a_commit_is_not_scanned
+    %w[PGP SSH].each do |kind|
+      with_repository do |repository, env, base, head|
+        signature = "gpgsig -----BEGIN #{kind} SIGNATURE-----\n \n wsFcBAABCAAQ+/RANDOMTEXT\n =0PeY\n -----END #{kind} SIGNATURE-----\n \n"
+        signed = raw_commit(repository, head, signature, "message marker")
+        _stdout, stderr, status = scan(repository, env, signed, base)
+        assert status.success?, stderr
+        contents = File.read(env.fetch("SCAN_CONTENTS"))
+        refute_includes contents, "RANDOMTEXT"
+        ["message marker\n", "Header Marker", "outgoing marker\n"].each { |text| assert_includes contents, text }
+      end
+    end
+  end
+
+  def test_anything_else_in_a_signed_commit_is_scanned
+    armor = ["-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"]
+    {
+      "quoted in the message" => ["", "subject\ngpgsig #{armor[0]}\n \n HIDDENMARKER\n #{armor[1]}"],
+      "text in the signature" => ["gpgsig #{armor[0]}\n \n wsFc\n key: HIDDENMARKER\n #{armor[1]}\n", "message"],
+      "signature without an end" => ["gpgsig #{armor[0]}\n \n HIDDENMARKER\n", "message"],
+      "text after the signature" => ["gpgsig #{armor[0]}\n \n wsFc\n #{armor[1]}\n HIDDENMARKER\n", "message"],
+      "another header" => ["note #{armor[0]}\n \n HIDDENMARKER\n #{armor[1]}\n", "message"],
+    }.each do |name, (header, message)|
+      with_repository do |repository, env, base, head|
+        _stdout, stderr, status = scan(repository, env, raw_commit(repository, head, header, message), base)
+        assert status.success?, stderr
+        assert_includes File.read(env.fetch("SCAN_CONTENTS")), "HIDDENMARKER", name
+      end
+    end
+  end
+
   def test_merge_resolution_content_is_scanned
     with_repository do |repository, env, base, head|
       git(repository, "checkout", "-qb", "side", base)
