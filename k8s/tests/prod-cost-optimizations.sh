@@ -351,7 +351,7 @@ publisher_volume_bytes = storage_bytes(publisher_cache_volume && publisher_cache
 abort "publisher cache volume cannot hold its working set and an atomic download" if publisher_volume_bytes < (384 + 100) * 1024**2
 abort "publisher cache volume exceeds its production disk budget" if publisher_volume_bytes > 512 * 1024**2
 gomemlimit = ti_container.fetch("env").find { |entry| entry["name"] == "GOMEMLIMIT" }
-assert_equal(gomemlimit["value"], "384MiB", "TI-Bot GOMEMLIMIT")
+assert_equal(gomemlimit["value"], "700MiB", "TI-Bot GOMEMLIMIT")
 
 ti_configmap = documents(File.join(root, "k8s/threat-bot/configmap.yaml")).find do |doc|
   doc["kind"] == "ConfigMap" && doc.dig("metadata", "name") == "ti-bot-config"

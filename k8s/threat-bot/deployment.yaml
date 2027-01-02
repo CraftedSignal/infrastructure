@@ -88,10 +88,12 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
-            # Have the Go GC aim below the 512Mi limit instead of letting the
-            # heap reach twice its live size between collections.
+            # Have the Go GC aim below the 1Gi limit instead of letting the
+            # heap reach twice its live size between collections. The service
+            # needs 400 to 550 MiB; a limit below that keeps the GC running
+            # all the time.
             - name: GOMEMLIMIT
-              value: "384MiB"
+              value: "700MiB"
             # Dispatch token for the feed-notifier /dispatch endpoint.
             # Required whenever notifier.url is configured. Provision the
             # existing token in ti-bot-secrets and run the operator runtime
